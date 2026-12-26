@@ -17,4 +17,12 @@ public final class TrashRetention {
 		return deletedAt.plusDays(RETENTION_DAYS);
 	}
 
+	/**
+	 * 지금 영구 삭제 대상이 되는 가장 늦은 삭제 시각. 이 시각과 같거나 앞서 휴지통에 들어간 템플릿이 대상이다
+	 * (purgeAt이 지금과 같거나 지난 템플릿과 같은 집합이다).
+	 */
+	public static LocalDateTime purgeCutoff(LocalDateTime now) {
+		return now.minusDays(RETENTION_DAYS);
+	}
+
 }
