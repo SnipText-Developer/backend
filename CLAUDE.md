@@ -43,7 +43,7 @@ docker compose up -d                                   # 로컬 MySQL
 ```
 com.sniptext
 ├── domain
-│   ├── auth         # 로그인·가입·재발급·로그아웃. SocialAccount, RefreshToken
+│   ├── auth         # 로그인·가입·재발급·로그아웃·확장 연결 코드. SocialAccount, RefreshToken, ExtensionLinkCode
 │   ├── user         # User, UserTermsAgreement. 내 정보·사용량, 가입 시 회원 생성
 │   ├── template     # 내 템플릿 + 휴지통 + 휴지통 정리 배치
 │   ├── gallery      # 갤러리 템플릿, 내 템플릿으로 저장

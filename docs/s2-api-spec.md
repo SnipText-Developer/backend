@@ -176,7 +176,7 @@ PRD F3 합의대로 "같은 브라우저는 즉시, 다른 기기는 최대 1분
 - 배치: 매일 04:00 재발급 토큰 정리 때 만료된 연결 코드도 함께 삭제 (UT 뒤에 추가해도 됨. 코드는 1분 뒤 쓸 수 없으므로 남아 있어도 동작에 문제 없음)
 
 ```sql
--- V{yyyyMMddHHmm}__create_extension_link_codes.sql
+-- V202612261400__create_extension_link_codes.sql
 CREATE TABLE extension_link_codes (
     id                           BIGINT NOT NULL AUTO_INCREMENT COMMENT 'ID',
     user_id                      BIGINT NOT NULL COMMENT '회원 ID',
@@ -253,7 +253,9 @@ POST /api/v1/auth/extension/link-codes
 
 ##### Error Code
 
-이 API 전용 에러 없음 (공통 에러만)
+| HttpStatus | ResultCode | ErrorMessage | Description |
+| --- | --- | --- | --- |
+| 404 | USER404_1 | 회원 정보를 찾을 수 없어요. | 탈퇴했거나 없는 회원의 토큰 |
 
 ##### 비고
 
