@@ -41,6 +41,13 @@ install -m 644 -o root -g root "$work/keys" "$KEYS_FILE"
 
 cat >"$work/conf" <<EOF
 # setup_db_tunnel.sh가 만든다. 직접 고치지 않는다 (#144)
+# 22번이 모든 IP에 열려 있어 이 계정의 공개키 로그인만 받는다. 서버 관리는 SSM으로 한다
+AllowUsers $TUNNEL_USER
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+MaxAuthTries 3
+LoginGraceTime 20
+
 Match User $TUNNEL_USER
     AuthenticationMethods publickey
     AuthorizedKeysFile $KEYS_FILE
@@ -66,7 +73,8 @@ fi
 
 # 적용된 값 확인: 다른 설정에 가려지면 제한이 조용히 풀린다
 effective="$(sshd -T -C "user=$TUNNEL_USER,host=localhost,addr=127.0.0.1")"
-for want in "allowtcpforwarding local" "permitopen $db_host:3306" "forcecommand /sbin/nologin" "permittty no"; do
+for want in "allowusers $TUNNEL_USER" "passwordauthentication no" "kbdinteractiveauthentication no" \
+  "allowtcpforwarding local" "permitopen $db_host:3306" "forcecommand /sbin/nologin" "permittty no"; do
   grep -qixF "$want" <<<"$effective" || die "적용되지 않은 설정이 있습니다: $want"
 done
 

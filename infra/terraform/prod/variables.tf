@@ -45,20 +45,10 @@ variable "availability_zones" {
   }
 }
 
-variable "db_tunnel_allowed_cidrs" {
-  description = "22번(RDS 터널)을 열어 줄 팀원 공인 IP. 이름(영문) → IP/32. 저장소가 공개라 실제 값은 terraform.tfvars에만 넣는다 (#144)"
-  type        = map(string)
-  default     = {}
-
-  validation {
-    condition     = alltrue([for c in values(var.db_tunnel_allowed_cidrs) : can(cidrhost(c, 0)) && endswith(c, "/32")])
-    error_message = "db_tunnel_allowed_cidrs의 값은 IPv4 한 개(예: 203.0.113.10/32)여야 합니다."
-  }
-
-  validation {
-    condition     = alltrue([for k in keys(var.db_tunnel_allowed_cidrs) : can(regex("^[a-z0-9-]+$", k))])
-    error_message = "db_tunnel_allowed_cidrs의 이름은 영문 소문자·숫자·-만 쓸 수 있습니다."
-  }
+variable "db_tunnel_enabled" {
+  description = "팀원 RDS 터널용 22번을 연다 (모든 IP, 등록된 키만). SSH 취약점이 나오거나 쓰지 않으면 false로 닫는다 (#144)"
+  type        = bool
+  default     = true
 }
 
 variable "deploy_file_retention_days" {

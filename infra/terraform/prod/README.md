@@ -6,7 +6,7 @@
 | 리소스 | 내용 |
 | --- | --- |
 | VPC | 공개 서브넷 2개(가용 영역 2개), 인터넷 게이트웨이. NAT 게이트웨이 없음 |
-| 보안 그룹 | 들어오는 것은 80·443만. 22번은 `db_tunnel_allowed_cidrs`에 넣은 팀원 IP에만 열림(RDS 터널 전용, #144) |
+| 보안 그룹 | 들어오는 것은 80·443과 22번. 22번은 등록된 키로 RDS 터널만 열 수 있음(#144, `db_tunnel_enabled`) |
 | EC2 | `t4g.small`, Amazon Linux 2023 ARM, gp3 20GB 암호화, IMDSv2 필수, SSM 세션 관리자 |
 | 고정 IP | EC2에 연결 |
 | Route 53 | `sniptext.kr` 호스팅 영역(삭제 방지), `api` A 레코드 → 고정 IP |
@@ -73,7 +73,6 @@ mysql -h 127.0.0.1 -P 13306 -u sniptext_admin -p
    ```powershell
    ssh-keygen -t ed25519 -C "이름(영문)" -f "$HOME\.ssh\sniptext_db"
    Get-Content "$HOME\.ssh\sniptext_db.pub"     # ssh-ed25519 AAAA... 이름
-   curl.exe -4 https://checkip.amazonaws.com    # 공인 IP. 같이 보낸다
    ```
 2. DB 도구(DBeaver 기준)에 넣는다.
 
@@ -101,11 +100,12 @@ mysql -h 127.0.0.1 -P 13306 -u sniptext_admin -p
    sudo bash /tmp/ops/setup_db_tunnel.sh <RDS 주소> /tmp/ops/team_keys.pub
    rm -r /tmp/ops
    ```
-2. `terraform.tfvars`의 `db_tunnel_allowed_cidrs`에 IP를 넣고 plan → apply.
+2. 처음 한 번만: plan → apply로 22번을 연다(`db_tunnel_enabled = true`).
 3. 마스터로 접속해 `sql/create_team_user.sql`을 사람마다 실행하고, 비밀번호는 본인에게만 보낸다.
 
-- **IP가 바뀌면** 2번만 다시 한다.
-- **회수**: `team_keys.pub`에서 빼고 1번, tfvars에서 빼고 2번, `DROP USER`. 이미 열린 터널은 끊기지 않으므로 바로 끊어야 하면 서버에서 `sudo pkill -u dbtunnel`(모두 끊김)을 실행한다.
+- **22번은 모든 IP에 열려 있다.** `dbtunnel`의 공개키 로그인만 받지만 SSH 프로그램의 취약점에는 그대로 노출되므로, 보안 공지가 나오면 서버에서 `sudo dnf upgrade --releasever=latest openssh-server`를 실행하고 그 전까지 `db_tunnel_enabled = false`로 닫는다.
+- **키 추가**: `team_keys.pub`에 한 줄 더하고 1번, 3번.
+- **회수**: `team_keys.pub`에서 빼고 1번, `DROP USER`. 이미 열린 터널은 끊기지 않으므로 바로 끊어야 하면 서버에서 `sudo pkill -u dbtunnel`(모두 끊김)을 실행한다.
 - **인스턴스를 교체하면** 1번을 다시 한다.
 - **직접 수정할 때**: `updated_at`도 같이 바꾼다(확장 동기화 기준). `templates.content`는 암호문이라 고치면 앱에서 열 수 없고, `flyway_schema_history`는 건드리지 않는다.
 

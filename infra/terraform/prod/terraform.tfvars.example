@@ -9,10 +9,8 @@ vpc_cidr                   = "10.20.0.0/16"
 availability_zones         = ["ap-northeast-2a", "ap-northeast-2c"]
 deploy_file_retention_days = 90
 
-# 팀원 RDS 터널용 22번 허용 IP (#144). 비우면 22번이 닫힌다
-db_tunnel_allowed_cidrs = {
-  # member1 = "203.0.113.10/32"
-}
+# 팀원 RDS 터널용 22번 (#144). false면 닫힌다
+db_tunnel_enabled = true
 
 # DB (#91)
 db_instance_class           = "db.t4g.micro"
