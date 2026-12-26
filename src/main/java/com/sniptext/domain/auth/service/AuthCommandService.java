@@ -12,9 +12,9 @@ import org.hibernate.exception.ConstraintViolationException.ConstraintKind;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.PessimisticLockingFailureException;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import com.sniptext.domain.auth.entity.ClientType;
 import com.sniptext.domain.auth.entity.ExtensionLinkCode;
 import com.sniptext.domain.auth.entity.RefreshToken;
 import com.sniptext.domain.auth.entity.SocialAccount;
@@ -23,6 +23,7 @@ import com.sniptext.domain.auth.exception.AuthErrorCode;
 import com.sniptext.domain.auth.repository.ExtensionLinkCodeRepository;
 import com.sniptext.domain.auth.repository.RefreshTokenRepository;
 import com.sniptext.domain.auth.repository.SocialAccountRepository;
+import com.sniptext.domain.auth.service.dto.command.AuthExtensionLinkCodeIssueCommand;
 import com.sniptext.domain.auth.service.dto.command.AuthLoginCommand;
 import com.sniptext.domain.auth.service.dto.command.AuthLogoutCommand;
 import com.sniptext.domain.auth.service.dto.command.AuthReissueCommand;
@@ -47,8 +48,7 @@ import lombok.extern.slf4j.Slf4j;
 
 /**
  * 로그인·가입·재발급·로그아웃과 확장 연결 코드 발급. 클래스에 @Transactional을 붙이지 않는다.
- * 구글 호출(최대 수 초) 동안 DB 연결을 잡고 있지 않도록, 로그인은 DB 작업만 TransactionTemplate으로 묶는다.
- * 트랜잭션 바깥에서 할 일이 없는 메서드(연결 코드 발급)만 @Transactional을 쓴다.
+ * 구글 호출(최대 수 초) 동안 DB 연결을 잡고 있지 않도록, DB 작업만 TransactionTemplate으로 묶는다.
  */
 @Slf4j
 @Service
@@ -202,16 +202,29 @@ public class AuthCommandService {
 
 	/**
 	 * 크롬 확장에 넘길 일회용 연결 코드를 발급한다. 원문은 결과로만 돌려주고 DB에는 해시만 저장한다.
-	 * 같은 회원의 이전 코드는 지우지 않는다 (각자 1분 뒤 만료). 없거나 탈퇴한 회원이면 USER404_1이다.
+	 * 같은 회원의 이전 코드는 지우지 않는다 (각자 1분 뒤 만료).
+	 * 접근 토큰은 로그아웃해도 만료(30분)까지 살아 있으므로, 웹의 재발급 토큰이 유효한지도 확인한다.
+	 * 토큰이 없거나 폐기·만료됐거나, 다른 회원의 것이거나 웹 토큰이 아니면 AUTH401_5. 탈퇴한 회원이면 USER404_1이다.
+	 * 재발급과 겹쳐 방금 교체된 이전 토큰이 올 수 있으므로, 폐기된 토큰이어도 재발급과 달리 계보를 폐기하지 않는다.
 	 */
-	@Transactional
-	public AuthExtensionLinkCodeResult issueExtensionLinkCode(Long userId) {
-		userQueryService.validateActive(userId);
-		String linkCode = EXTENSION_LINK_CODE_PREFIX + RefreshTokenIssuer.generate();
-		LocalDateTime expiresAt = LocalDateTime.now(clock).plus(EXTENSION_LINK_CODE_TTL);
-		extensionLinkCodeRepository.save(
-			ExtensionLinkCode.create(userId, RefreshTokenIssuer.hash(linkCode), expiresAt));
-		return new AuthExtensionLinkCodeResult(linkCode, expiresAt);
+	public AuthExtensionLinkCodeResult issueExtensionLinkCode(AuthExtensionLinkCodeIssueCommand command) {
+		RefreshToken token = findToken(command.refreshToken())
+			.filter(found -> found.getUserId().equals(command.userId()) && found.getClientType() == ClientType.WEB)
+			.orElseThrow(() -> new BusinessException(AuthErrorCode.REFRESH_TOKEN_INVALID));
+		return transactionTemplate.execute(status -> {
+			// 회원 행을 먼저 잠가 같은 회원의 로그아웃과 순서를 정한다. 잠그지 않으면 확인과 저장 사이에 로그아웃이 끝나 코드가 남는다
+			userCommandService.lockUser(token.getUserId());
+			LocalDateTime now = LocalDateTime.now(clock);
+			refreshTokenRepository.findById(token.getId())
+				.filter(current -> !current.isRevoked() && !current.isExpired(now))
+				.orElseThrow(() -> new BusinessException(AuthErrorCode.REFRESH_TOKEN_INVALID));
+
+			String linkCode = EXTENSION_LINK_CODE_PREFIX + RefreshTokenIssuer.generate();
+			LocalDateTime expiresAt = now.plus(EXTENSION_LINK_CODE_TTL);
+			extensionLinkCodeRepository.save(
+				ExtensionLinkCode.create(token.getUserId(), RefreshTokenIssuer.hash(linkCode), expiresAt));
+			return new AuthExtensionLinkCodeResult(linkCode, expiresAt);
+		});
 	}
 
 	/**

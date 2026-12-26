@@ -8,6 +8,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import com.sniptext.domain.auth.controller.dto.AuthExtensionLinkCodeResponse;
+import com.sniptext.domain.auth.service.dto.command.AuthExtensionLinkCodeIssueCommand;
 import com.sniptext.domain.auth.service.dto.command.AuthLoginCommand;
 import com.sniptext.domain.auth.service.dto.command.AuthLogoutCommand;
 import com.sniptext.domain.auth.service.dto.command.AuthReissueCommand;
@@ -50,11 +51,12 @@ class AuthDtoToStringTest {
 	}
 
 	@Test
-	@DisplayName("확장 연결 코드 결과·응답 객체의 toString에 코드가 나오지 않는다")
+	@DisplayName("확장 연결 코드 입력·결과·응답 객체의 toString에 토큰과 코드가 나오지 않는다")
 	void extensionLinkCode() {
 		AuthExtensionLinkCodeResult result = new AuthExtensionLinkCodeResult("secret-link-code",
 			LocalDateTime.of(2026, 12, 26, 14, 1));
 
+		assertThat(new AuthExtensionLinkCodeIssueCommand(1L, "secret-refresh").toString()).doesNotContain("secret-refresh");
 		assertThat(result.toString()).doesNotContain("secret-link-code");
 		assertThat(AuthExtensionLinkCodeResponse.from(result).toString()).doesNotContain("secret-link-code");
 	}
