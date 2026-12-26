@@ -3,6 +3,8 @@ name: Deploy
 # 배포 브랜치에 병합되면 arm64 이미지를 빌드·푸시하고 운영 서버의 deploy.sh로 교체한다 (설계: docs/deploy-design.md 3절)
 # - 배포 브랜치는 출시 전 develop, 출시 후 main이다 (#94에서 바꾼다)
 # - 수동 실행(workflow_dispatch)에 이전 커밋 해시를 넣으면 그 태그로 되돌린다. 이미지는 새로 빌드하지 않는다
+# - 병합 배포는 서버를 바꾸기 전에 DB 스냅샷을 남긴다. 수동 실행은 급할 때 기다리지 않도록 건너뛴다 (#95)
+# - 결과는 디스코드로 알린다 (환경 비밀값 DISCORD_WEBHOOK_URL)
 on:
   push:
     branches:
@@ -30,6 +32,10 @@ env:
   # SSM 명령 대상. 테라폼 출력 instance_name_tag
   INSTANCE_NAME_TAG: sniptext-prod
   HEALTH_URL: https://api.sniptext.kr/actuator/health
+  DB_INSTANCE: sniptext-prod
+  # 배포 역할은 이 이름으로 시작하는 스냅샷만 만들고 지울 수 있다 (테라폼 deploy_snapshot_arn과 같아야 한다)
+  SNAPSHOT_PREFIX: sniptext-prod-deploy-
+  SNAPSHOT_KEEP: 5
 
 # 외부 액션은 태그 대신 커밋 SHA로 고정한다 (ci.yml 주석 참고)
 jobs:
@@ -37,8 +43,13 @@ jobs:
     runs-on: ubuntu-latest
     # 역할 신뢰 조건이 environment:prod라 이 환경에서 도는 작업만 AWS 권한을 받는다
     environment: prod
-    timeout-minutes: 30
+    # 스냅샷 대기(최대 15분)와 서버 명령 대기(최대 16분)를 합친 것보다 길게. 역할 세션(60분)보다는 짧게 둔다
+    timeout-minutes: 45
     steps:
+      - name: 시작 시각 기록
+        id: start
+        run: echo "at=$(date +%s)" >>"$GITHUB_OUTPUT"
+
       - name: 배포할 태그 정하기
         id: tag
         env:
@@ -108,6 +119,25 @@ jobs:
           role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
           aws-region: ${{ vars.AWS_REGION }}
 
+      # 이미지는 되돌려도 DB는 돌아가지 않는다. 마이그레이션이 데이터를 망가뜨렸을 때의 마지막 안전장치다 (설계 4-13)
+      # 실패하면 여기서 멈춰 서버를 바꾸지 않는다
+      - name: DB 스냅샷
+        id: snapshot
+        if: github.event_name == 'push'
+        env:
+          TAG: ${{ steps.tag.outputs.value }}
+        run: |
+          set -euo pipefail
+          # 같은 커밋을 다시 실행해도 이름이 겹치지 않게 실행 번호와 시도 번호를 붙인다
+          snapshot_id="${SNAPSHOT_PREFIX}${TAG:0:12}-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}"
+          aws rds create-db-snapshot --db-instance-identifier "$DB_INSTANCE" \
+            --db-snapshot-identifier "$snapshot_id" --query DBSnapshot.Status --output text
+          timeout 900 aws rds wait db-snapshot-available \
+            --db-instance-identifier "$DB_INSTANCE" --db-snapshot-identifier "$snapshot_id" \
+            || { echo "::error::스냅샷이 15분 안에 끝나지 않았거나 실패했습니다: $snapshot_id"; exit 1; }
+          echo "id=$snapshot_id" >>"$GITHUB_OUTPUT"
+          echo "스냅샷: $snapshot_id"
+
       # 이미지 태그와 배포 설정을 같은 커밋으로 묶는다 (설계 4-4)
       - name: 배포 파일 업로드
         env:
@@ -117,6 +147,7 @@ jobs:
 
       # 결과 출력은 공개 로그에 남는다. deploy.sh는 비밀값을 출력하지 않는다
       - name: 서버 배포 (SSM)
+        id: deploy
         env:
           BUCKET: ${{ vars.DEPLOY_BUCKET }}
           TAG: ${{ steps.tag.outputs.value }}
@@ -180,6 +211,7 @@ jobs:
 
           read -r inv_status response_code < <(jq -r '"\(.Status) \(.ResponseCode)"' "$RUNNER_TEMP/ssm-result.json")
           echo "결과: $inv_status (종료 코드 $response_code)"
+          echo "response_code=$response_code" >>"$GITHUB_OUTPUT"
           if [[ "$inv_status" != "Success" ]]; then
             # 종료 코드 뜻은 deploy.sh 머리 주석 참고 (1 되돌림 / 2 잘못된 입력·설정 / 3 되돌리기도 실패)
             echo "::error::배포 실패 ($inv_status, 종료 코드 $response_code)"
@@ -187,6 +219,7 @@ jobs:
           fi
 
       - name: 바깥에서 상태 확인
+        id: health
         run: |
           for _ in $(seq 1 12); do
             if curl -fsS --max-time 10 "$HEALTH_URL" | grep -q '"status":"UP"'; then
@@ -197,3 +230,84 @@ jobs:
           done
           echo "::error::$HEALTH_URL 이 UP이 아닙니다"
           exit 1
+
+      # 스냅샷은 용량만큼 요금이 붙어 최근 것만 남긴다. 배포는 이미 끝났으므로 정리에 실패해도 경고만 남긴다
+      - name: 오래된 배포 스냅샷 정리
+        if: github.event_name == 'push'
+        run: |
+          set -uo pipefail
+          if ! old_ids="$(aws rds describe-db-snapshots --db-instance-identifier "$DB_INSTANCE" --snapshot-type manual \
+            --query "reverse(sort_by(DBSnapshots[?Status=='available' && starts_with(DBSnapshotIdentifier, '$SNAPSHOT_PREFIX')], &SnapshotCreateTime))[$SNAPSHOT_KEEP:].DBSnapshotIdentifier" \
+            --output text)"; then
+            echo "::warning::스냅샷 목록을 읽지 못해 정리하지 않았습니다"
+            exit 0
+          fi
+          for id in $old_ids; do
+            # 조회 결과가 비면 None이 올 수 있다. 이름이 배포 스냅샷인 것만 지운다
+            [[ "$id" == "$SNAPSHOT_PREFIX"* ]] || continue
+            if aws rds delete-db-snapshot --db-snapshot-identifier "$id" --query DBSnapshot.Status --output text; then
+              echo "삭제: $id"
+            else
+              echo "::warning::스냅샷을 지우지 못했습니다: $id"
+            fi
+          done
+
+      # 알림 실패가 배포 결과를 바꾸지 않게 항상 0으로 끝낸다
+      - name: 디스코드 알림
+        if: always()
+        env:
+          WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          TAG: ${{ steps.tag.outputs.value }}
+          STARTED_AT: ${{ steps.start.outputs.at }}
+          JOB_STATUS: ${{ job.status }}
+          SNAPSHOT_ID: ${{ steps.snapshot.outputs.id }}
+          SNAPSHOT_OUTCOME: ${{ steps.snapshot.outcome }}
+          DEPLOY_OUTCOME: ${{ steps.deploy.outcome }}
+          DEPLOY_CODE: ${{ steps.deploy.outputs.response_code }}
+          HEALTH_OUTCOME: ${{ steps.health.outcome }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -uo pipefail
+          if [[ -z "$WEBHOOK_URL" ]]; then
+            echo "::warning::DISCORD_WEBHOOK_URL이 없어 알림을 보내지 않았습니다"
+            exit 0
+          fi
+
+          # 종료 코드 뜻은 deploy.sh 머리 주석 참고
+          if [[ "$JOB_STATUS" == "success" ]]; then
+            title="✅ 배포 성공"
+          elif [[ "$JOB_STATUS" == "cancelled" ]]; then
+            title="⚠️ 배포 취소됨. 서버 상태를 확인하세요"
+          elif [[ "$DEPLOY_OUTCOME" == "failure" ]]; then
+            case "$DEPLOY_CODE" in
+              1) title="❌ 배포 실패. 이전 버전 유지" ;;
+              2) title="❌ 배포 실패. 설정 문제로 시작하지 않음 (서버 변경 없음)" ;;
+              3) title="🚨 배포와 되돌리기 모두 실패. 서버를 바로 확인하세요" ;;
+              *) title="🚨 배포 결과를 알 수 없음. 서버를 바로 확인하세요" ;;
+            esac
+          elif [[ "$HEALTH_OUTCOME" == "failure" ]]; then
+            title="🚨 새 버전은 떴지만 바깥에서 응답 없음. 서버를 바로 확인하세요"
+          elif [[ "$SNAPSHOT_OUTCOME" == "failure" ]]; then
+            title="❌ DB 스냅샷 실패로 배포 중단 (서버 변경 없음)"
+          else
+            title="❌ 배포 전 단계 실패 (서버 변경 없음)"
+          fi
+
+          elapsed=$(($(date +%s) - ${STARTED_AT:-$(date +%s)}))
+          commit="${TAG:0:12}"
+          # 백틱은 명령 치환이 아니라 디스코드의 코드 표시다
+          # shellcheck disable=SC2016
+          content="$(printf '**%s**\n커밋 `%s` · %d분 %d초' "$title" "${commit:-알 수 없음}" $((elapsed / 60)) $((elapsed % 60)))"
+          # shellcheck disable=SC2016
+          [[ -z "$SNAPSHOT_ID" ]] || content+="$(printf '\n스냅샷 `%s`' "$SNAPSHOT_ID")"
+          content+="$(printf '\n<%s>' "$RUN_URL")"
+
+          # 주소가 곧 비밀이라 명령 인자로 넘기지 않고, curl 오류 문구도 출력하지 않는다
+          if jq -n --arg content "$content" '{content: $content, allowed_mentions: {parse: []}}' \
+            | curl -fsS --max-time 10 --retry 2 -o /dev/null -H 'Content-Type: application/json' --data-binary @- \
+              -K <(printf 'url = "%s"\n' "$WEBHOOK_URL") 2>/dev/null; then
+            echo "알림 전송: $title"
+          else
+            echo "::warning::디스코드 알림을 보내지 못했습니다"
+          fi
+          exit 0
