@@ -34,6 +34,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import com.sniptext.domain.auth.entity.ClientType;
 import com.sniptext.domain.auth.entity.RefreshToken;
 import com.sniptext.domain.auth.exception.AuthErrorCode;
+import com.sniptext.domain.auth.repository.ExtensionLinkCodeRepository;
 import com.sniptext.domain.auth.repository.RefreshTokenRepository;
 import com.sniptext.domain.auth.repository.SocialAccountRepository;
 import com.sniptext.domain.auth.service.dto.command.AuthLogoutCommand;
@@ -64,6 +65,9 @@ class AuthCommandServiceTest {
 
 	@Mock
 	private RefreshTokenRepository refreshTokenRepository;
+
+	@Mock
+	private ExtensionLinkCodeRepository extensionLinkCodeRepository;
 
 	@Spy
 	private MutableClock clock = new MutableClock(NOW);

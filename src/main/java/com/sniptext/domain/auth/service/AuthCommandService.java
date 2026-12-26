@@ -1,6 +1,7 @@
 package com.sniptext.domain.auth.service;
 
 import java.time.Clock;
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.Objects;
 import java.util.Optional;
@@ -11,18 +12,22 @@ import org.hibernate.exception.ConstraintViolationException.ConstraintKind;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.PessimisticLockingFailureException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import com.sniptext.domain.auth.entity.ExtensionLinkCode;
 import com.sniptext.domain.auth.entity.RefreshToken;
 import com.sniptext.domain.auth.entity.SocialAccount;
 import com.sniptext.domain.auth.entity.SocialProvider;
 import com.sniptext.domain.auth.exception.AuthErrorCode;
+import com.sniptext.domain.auth.repository.ExtensionLinkCodeRepository;
 import com.sniptext.domain.auth.repository.RefreshTokenRepository;
 import com.sniptext.domain.auth.repository.SocialAccountRepository;
 import com.sniptext.domain.auth.service.dto.command.AuthLoginCommand;
 import com.sniptext.domain.auth.service.dto.command.AuthLogoutCommand;
 import com.sniptext.domain.auth.service.dto.command.AuthReissueCommand;
 import com.sniptext.domain.auth.service.dto.command.AuthSignUpCommand;
+import com.sniptext.domain.auth.service.dto.result.AuthExtensionLinkCodeResult;
 import com.sniptext.domain.auth.service.dto.result.AuthLoginResult;
 import com.sniptext.domain.auth.service.dto.result.AuthReissueResult;
 import com.sniptext.domain.auth.service.dto.result.AuthSignUpResult;
@@ -41,8 +46,9 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
 /**
- * 구글 로그인과 가입 완료. 클래스에 @Transactional을 붙이지 않는다.
- * 구글 호출(최대 수 초) 동안 DB 연결을 잡고 있지 않도록, DB 작업만 TransactionTemplate으로 묶는다.
+ * 로그인·가입·재발급·로그아웃과 확장 연결 코드 발급. 클래스에 @Transactional을 붙이지 않는다.
+ * 구글 호출(최대 수 초) 동안 DB 연결을 잡고 있지 않도록, 로그인은 DB 작업만 TransactionTemplate으로 묶는다.
+ * 트랜잭션 바깥에서 할 일이 없는 메서드(연결 코드 발급)만 @Transactional을 쓴다.
  */
 @Slf4j
 @Service
@@ -58,9 +64,16 @@ public class AuthCommandService {
 	/** 만료 토큰 정리 한 묶음이 잠금 충돌로 실패했을 때 시도하는 최대 횟수 */
 	static final int EXPIRED_TOKEN_DELETE_MAX_ATTEMPTS = 3;
 
+	/** 확장 연결 코드 수명. 웹이 받은 즉시 확장에 넘기므로 짧게 둔다 (S2 명세 23번) */
+	private static final Duration EXTENSION_LINK_CODE_TTL = Duration.ofMinutes(1);
+
+	/** 연결 코드임을 알아볼 수 있게 붙이는 머리말 (명세 예시와 같은 모양) */
+	private static final String EXTENSION_LINK_CODE_PREFIX = "lc_";
+
 	private final GoogleAuthCodeClient googleAuthCodeClient;
 	private final SocialAccountRepository socialAccountRepository;
 	private final RefreshTokenRepository refreshTokenRepository;
+	private final ExtensionLinkCodeRepository extensionLinkCodeRepository;
 	private final Clock clock;
 	private final UserCommandService userCommandService;
 	private final UserQueryService userQueryService;
@@ -155,7 +168,7 @@ public class AuthCommandService {
 	}
 
 	/**
-	 * 쿠키의 재발급 토큰이 유효(폐기·만료 전)하면 그 회원의 재발급 토큰을 웹·확장 모두 폐기한다.
+	 * 쿠키의 재발급 토큰이 유효(폐기·만료 전)하면 그 회원의 재발급 토큰을 웹·확장 모두 폐기하고 안 쓴 확장 연결 코드를 지운다.
 	 * 쿠키가 없거나 모르는·폐기된·만료된 토큰이면 폐기하지 않고 그대로 성공이다 (명세 4번).
 	 * 폐기·만료 토큰까지 받아 주면, 예전에 샌 토큰 하나로 누구든 그 회원을 언제든 강제 로그아웃시킬 수 있다.
 	 */
@@ -177,12 +190,28 @@ public class AuthCommandService {
 			transactionTemplate.executeWithoutResult(status -> {
 				userCommandService.lockUser(userId);
 				refreshTokenRepository.revokeAllByUserId(userId, LocalDateTime.now(clock));
+				// 남겨 두면 로그아웃 뒤에도 최대 1분 동안 그 코드로 확장이 새 토큰을 받을 수 있다
+				extensionLinkCodeRepository.deleteUnusedByUserId(userId);
 			});
 		} catch (BusinessException e) {
 			if (e.getResultCode() != UserErrorCode.USER_NOT_FOUND) {
 				throw e;
 			}
 		}
+	}
+
+	/**
+	 * 크롬 확장에 넘길 일회용 연결 코드를 발급한다. 원문은 결과로만 돌려주고 DB에는 해시만 저장한다.
+	 * 같은 회원의 이전 코드는 지우지 않는다 (각자 1분 뒤 만료). 없거나 탈퇴한 회원이면 USER404_1이다.
+	 */
+	@Transactional
+	public AuthExtensionLinkCodeResult issueExtensionLinkCode(Long userId) {
+		userQueryService.validateActive(userId);
+		String linkCode = EXTENSION_LINK_CODE_PREFIX + RefreshTokenIssuer.generate();
+		LocalDateTime expiresAt = LocalDateTime.now(clock).plus(EXTENSION_LINK_CODE_TTL);
+		extensionLinkCodeRepository.save(
+			ExtensionLinkCode.create(userId, RefreshTokenIssuer.hash(linkCode), expiresAt));
+		return new AuthExtensionLinkCodeResult(linkCode, expiresAt);
 	}
 
 	/**
