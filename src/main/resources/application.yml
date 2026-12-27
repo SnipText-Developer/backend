@@ -29,6 +29,22 @@ management:
     web:
       exposure:
         include: health
+  metrics:
+    tags:
+      # 출시 전(dev)과 운영(prod) 지표가 섞이지 않게 한다
+      env: ${SPRING_PROFILES_ACTIVE:local}
+    distribution:
+      slo:
+        # p95 계산용 구간. 구간마다 시계열이 늘어 무료 한도(1만 개)를 넘지 않게 몇 개만 둔다. 20초는 AI 톤 교정 제한 시간
+        http.server.requests: 100ms,300ms,500ms,1s,3s,10s,20s
+  otlp:
+    metrics:
+      export:
+        # 라이브러리 기본값이 켜짐이라 꺼 둔다. 서버에서만 켜서 로컬·테스트는 바깥으로 보내지 않는다 (#149)
+        enabled: ${METRICS_EXPORT_ENABLED:false}
+        url: ${METRICS_EXPORT_URL:}
+        headers:
+          Authorization: ${METRICS_EXPORT_AUTH:}
 
 springdoc:
   swagger-ui:

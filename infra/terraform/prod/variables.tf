@@ -176,6 +176,17 @@ variable "ai_model" {
   default     = "claude-haiku-5-5"
 }
 
+variable "metrics_export_url" {
+  description = "지표를 보낼 Grafana Cloud OTLP 주소 (/v1/metrics까지). 비우면 지표를 보내지 않는다. 넣고 apply한 뒤 METRICS_EXPORT_AUTH 값을 바로 입력해야 다음 배포가 멈추지 않는다 (#149)"
+  type        = string
+  default     = "https://otlp-gateway-prod-ap-northeast-1.aws-ap-northeast-2-0.grafana.net/otlp/v1/metrics"
+
+  validation {
+    condition     = var.metrics_export_url == "" || can(regex("^https://[A-Za-z0-9.-]+/.*v1/metrics$", var.metrics_export_url))
+    error_message = "metrics_export_url은 비우거나 https://...../v1/metrics 형식이어야 합니다."
+  }
+}
+
 # ---------- GitHub 배포 역할 (#93) ----------
 variable "github_repository" {
   description = "배포 역할을 위임받을 GitHub 저장소 (소유자/이름, 대소문자 그대로)"

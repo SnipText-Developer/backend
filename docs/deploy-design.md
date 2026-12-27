@@ -233,6 +233,9 @@ sequenceDiagram
 | `AI_PROVIDER` | 전체 | 일반 | 테라폼 | prod에서는 `fake` 불가 |
 | `AI_MODEL` | 전체 | 일반 | 테라폼(변수) | |
 | `AI_API_KEY` | 전체 | SecureString | 사람 | |
+| `METRICS_EXPORT_ENABLED` | dev·prod | 일반 | 테라폼 | 지표 전송 켜기(#149). 없으면 꺼짐. `metrics_export_url`을 넣으면 만들어진다 |
+| `METRICS_EXPORT_URL` | dev·prod | 일반 | 테라폼(변수) | Grafana Cloud OTLP 주소(`/v1/metrics`까지) |
+| `METRICS_EXPORT_AUTH` | dev·prod | SecureString | 사람 | `Basic <인스턴스 ID:토큰을 Base64로 바꾼 값>`. 지표 쓰기 권한만 준다 |
 
 워크플로·서버 쪽 값:
 
