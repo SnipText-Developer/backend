@@ -69,26 +69,22 @@ mysql -h 127.0.0.1 -P 13306 -u sniptext_admin -p
 
 ### 팀원이 할 일
 
-1. 키를 만들고 **`.pub` 파일 내용만** 관리자에게 보낸다. `.pub`이 없는 파일은 개인키라 누구에게도 보내지 않는다.
-   ```powershell
-   ssh-keygen -t ed25519 -C "이름(영문)" -f "$HOME\.ssh\sniptext_db"
-   Get-Content "$HOME\.ssh\sniptext_db.pub"     # ssh-ed25519 AAAA... 이름
-   ```
-2. DB 도구(DBeaver 기준)에 넣는다.
+관리자에게 받은 본인 `.pem` 파일과 DB 계정을 DB 도구(DBeaver 기준)에 넣는다. 받은 파일은 다른 사람에게 주지 않는다.
 
-   | 탭 | 항목 | 값 |
-   | --- | --- | --- |
-   | SSH | 호스트 / 포트 | `api.sniptext.kr` / `22` |
-   | SSH | 사용자 / 인증 | `dbtunnel` / 공개키, `sniptext_db` 파일(`.pub` 아님) |
-   | Main | 호스트 / 포트 | `terraform output -raw db_address` 값 / `3306` |
-   | Main | 데이터베이스 / 사용자 | `sniptext_dev` / 받은 DB 계정 |
+| 탭 | 항목 | 값 |
+| --- | --- | --- |
+| SSH | 호스트 / 포트 | `api.sniptext.kr` / `22` |
+| SSH | 사용자 / 인증 | `dbtunnel` / 공개키(Public Key), 받은 `.pem` 파일 |
+| Main | 호스트 / 포트 | `terraform output -raw db_address` 값 / `3306` |
+| Main | 데이터베이스 / 사용자 | `sniptext_dev` / 받은 DB 계정 |
 
 ### 관리자가 할 일
 
 **서버 계정을 먼저 만들고 22번을 나중에 연다.**
 
-1. 공개키를 한 줄에 한 사람씩 `team_keys.pub`에 모은다(git 무시됨). 이 파일이 전체 목록이다. 배포 버킷으로 올려 서버에서 실행한다.
+1. 사람마다 키를 하나씩 만들고(저장소 밖), 공개키(`.pub`)를 한 줄에 한 사람씩 `team_keys.pub`에 모은다(git 무시됨). 이 파일이 전체 목록이다. 배포 버킷으로 올려 서버에서 실행한다. 개인키(`.pem`)는 올리지 않는다.
    ```powershell
+   ssh-keygen -t ed25519 -C "이름(영문)" -f "$HOME\.ssh\sniptext-team\sniptext_이름.pem"
    $bucket = terraform output -raw deploy_bucket_name
    aws s3 cp scripts/setup_db_tunnel.sh "s3://$bucket/ops/setup_db_tunnel.sh"
    aws s3 cp team_keys.pub "s3://$bucket/ops/team_keys.pub"
@@ -101,7 +97,7 @@ mysql -h 127.0.0.1 -P 13306 -u sniptext_admin -p
    rm -r /tmp/ops
    ```
 2. 처음 한 번만: plan → apply로 22번을 연다(`db_tunnel_enabled = true`).
-3. 마스터로 접속해 `sql/create_team_user.sql`을 사람마다 실행하고, 비밀번호는 본인에게만 보낸다.
+3. 마스터로 접속해 `sql/create_team_user.sql`을 사람마다 실행하고, `.pem`과 DB 비밀번호를 본인에게만, 서로 다른 경로로 보낸다. `.env`는 주지 않는다(JWT 키·본문 암호화 키가 들어 있다).
 
 - **22번은 모든 IP에 열려 있다.** `dbtunnel`의 공개키 로그인만 받지만 SSH 프로그램의 취약점에는 그대로 노출되므로, 보안 공지가 나오면 서버에서 `sudo dnf upgrade --releasever=latest openssh-server`를 실행하고 그 전까지 `db_tunnel_enabled = false`로 닫는다.
 - **키 추가**: `team_keys.pub`에 한 줄 더하고 1번, 3번.
