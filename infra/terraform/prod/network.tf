@@ -50,7 +50,8 @@ resource "aws_default_security_group" "main" {
   tags = { Name = "${local.name}-default-unused" }
 }
 
-# 서버 보안 그룹: 들어오는 것은 80·443만. 22번은 열지 않는다 (접속은 SSM 세션 관리자)
+# 서버 보안 그룹: 들어오는 것은 80·443과 22번(팀원 RDS 터널 전용)만.
+# 서버 관리는 22번이 아니라 SSM 세션 관리자로 한다
 resource "aws_security_group" "app" {
   name        = "${local.name}-app"
   description = "SnipText API server: HTTP/HTTPS in, all out"
@@ -67,6 +68,20 @@ resource "aws_vpc_security_group_ingress_rule" "app" {
   ip_protocol       = "tcp"
   from_port         = tonumber(each.key)
   to_port           = tonumber(each.key)
+  cidr_ipv4         = "0.0.0.0/0"
+}
+
+# 팀원 RDS 접속용 SSH 터널 (#144). 팀원이 장소를 옮겨 다녀 IP로 제한하지 않고 등록된 키로만 막는다.
+# 서버는 dbtunnel 계정의 공개키 로그인만 받고, 이 계정은 셸 없이 RDS 3306으로만 이어진다
+# → scripts/setup_db_tunnel.sh를 서버에서 먼저 실행한 뒤에 연다
+resource "aws_vpc_security_group_ingress_rule" "db_tunnel" {
+  count = var.db_tunnel_enabled ? 1 : 0
+
+  security_group_id = aws_security_group.app.id
+  description       = "SSH tunnel to RDS (key only)"
+  ip_protocol       = "tcp"
+  from_port         = 22
+  to_port           = 22
   cidr_ipv4         = "0.0.0.0/0"
 }
 

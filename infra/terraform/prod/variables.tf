@@ -45,6 +45,12 @@ variable "availability_zones" {
   }
 }
 
+variable "db_tunnel_enabled" {
+  description = "팀원 RDS 터널용 22번을 연다 (모든 IP, 등록된 키만). SSH 취약점이 나오거나 쓰지 않으면 false로 닫는다 (#144)"
+  type        = bool
+  default     = true
+}
+
 variable "deploy_file_retention_days" {
   description = "배포 버킷의 커밋별 배포 파일 보존 기간(일). 되돌리기는 이 기간 안의 커밋으로만 된다"
   type        = number

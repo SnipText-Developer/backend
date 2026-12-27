@@ -6,7 +6,7 @@
 | 리소스 | 내용 |
 | --- | --- |
 | VPC | 공개 서브넷 2개(가용 영역 2개), 인터넷 게이트웨이. NAT 게이트웨이 없음 |
-| 보안 그룹 | 들어오는 것은 80·443만. 22번 없음 |
+| 보안 그룹 | 들어오는 것은 80·443과 22번. 22번은 등록된 키로 RDS 터널만 열 수 있음(#144, `db_tunnel_enabled`) |
 | EC2 | `t4g.small`, Amazon Linux 2023 ARM, gp3 20GB 암호화, IMDSv2 필수, SSM 세션 관리자 |
 | 고정 IP | EC2에 연결 |
 | Route 53 | `sniptext.kr` 호스팅 영역(삭제 방지), `api` A 레코드 → 고정 IP |
@@ -62,6 +62,48 @@ aws ssm start-session --target (terraform output -raw instance_id) `
 aws ssm get-parameter --name /sniptext/admin/DB_MASTER_PASSWORD --with-decryption --query Parameter.Value --output text | Set-Clipboard
 mysql -h 127.0.0.1 -P 13306 -u sniptext_admin -p
 ```
+
+## 팀원 RDS 접속 (SSH 터널, #144)
+
+팀원은 AWS 계정 없이 DB 도구의 SSH 터널로 접속한다. 서버의 `dbtunnel` 계정은 셸이 없고 RDS 3306으로만 이어진다. 관리자는 계속 위의 SSM 방식을 쓴다.
+
+### 팀원이 할 일
+
+관리자에게 받은 본인 `.pem` 파일과 DB 계정을 DB 도구(DBeaver 기준)에 넣는다. 받은 파일은 다른 사람에게 주지 않는다.
+
+| 탭 | 항목 | 값 |
+| --- | --- | --- |
+| SSH | 호스트 / 포트 | `api.sniptext.kr` / `22` |
+| SSH | 사용자 / 인증 | `dbtunnel` / 공개키(Public Key), 받은 `.pem` 파일 |
+| Main | 호스트 / 포트 | `terraform output -raw db_address` 값 / `3306` |
+| Main | 데이터베이스 / 사용자 | `sniptext_dev` / 받은 DB 계정 |
+
+### 관리자가 할 일
+
+**서버 계정을 먼저 만들고 22번을 나중에 연다.**
+
+1. 사람마다 키를 하나씩 만들고(저장소 밖), 공개키(`.pub`)를 한 줄에 한 사람씩 `team_keys.pub`에 모은다(git 무시됨). 이 파일이 전체 목록이다. 배포 버킷으로 올려 서버에서 실행한다. 개인키(`.pem`)는 올리지 않는다.
+   ```powershell
+   ssh-keygen -t ed25519 -C "이름(영문)" -f "$HOME\.ssh\sniptext-team\sniptext_이름.pem"
+   $bucket = terraform output -raw deploy_bucket_name
+   aws s3 cp scripts/setup_db_tunnel.sh "s3://$bucket/ops/setup_db_tunnel.sh"
+   aws s3 cp team_keys.pub "s3://$bucket/ops/team_keys.pub"
+   aws ssm start-session --target (terraform output -raw instance_id)
+   ```
+   ```bash
+   # 서버 안에서. <버킷>, <RDS 주소>는 terraform output 값
+   aws s3 cp s3://<버킷>/ops/ /tmp/ops/ --recursive
+   sudo bash /tmp/ops/setup_db_tunnel.sh <RDS 주소> /tmp/ops/team_keys.pub
+   rm -r /tmp/ops
+   ```
+2. 처음 한 번만: plan → apply로 22번을 연다(`db_tunnel_enabled = true`).
+3. 마스터로 접속해 `sql/create_team_user.sql`을 사람마다 실행하고, `.pem`과 DB 비밀번호를 본인에게만, 서로 다른 경로로 보낸다. `.env`는 주지 않는다(JWT 키·본문 암호화 키가 들어 있다).
+
+- **22번은 모든 IP에 열려 있다.** `dbtunnel`의 공개키 로그인만 받지만 SSH 프로그램의 취약점에는 그대로 노출되므로, 보안 공지가 나오면 서버에서 `sudo dnf upgrade --releasever=latest openssh-server`를 실행하고 그 전까지 `db_tunnel_enabled = false`로 닫는다.
+- **키 추가**: `team_keys.pub`에 한 줄 더하고 1번, 3번.
+- **회수**: `team_keys.pub`에서 빼고 1번, `DROP USER`. 이미 열린 터널은 끊기지 않으므로 바로 끊어야 하면 서버에서 `sudo pkill -u dbtunnel`(모두 끊김)을 실행한다.
+- **인스턴스를 교체하면** 1번을 다시 한다.
+- **직접 수정할 때**: `updated_at`도 같이 바꾼다(확장 동기화 기준). `templates.content`는 암호문이라 고치면 앱에서 열 수 없고, `flyway_schema_history`는 건드리지 않는다.
 
 ## 앱 전용 DB 계정 (RDS 생성 뒤 한 번)
 
