@@ -34,6 +34,10 @@ dependencies {
 	// 접근 토큰 서명·검증과 구글 ID 토큰 검증을 같은 라이브러리로 처리한다 (리소스 서버 스타터는 쓰지 않는다)
 	implementation 'org.springframework.security:spring-security-oauth2-jose'
 	implementation 'org.flywaydb:flyway-mysql'
+	// 지표를 앱에서 Grafana Cloud로 직접 보낸다. 2GB 서버에 수집 도구를 따로 띄우지 않기 위해서다 (#149)
+	implementation 'io.micrometer:micrometer-registry-otlp'
+	// 위 레지스트리의 스프링 부트 자동 설정이 이 모듈의 클래스를 쓴다. 없으면 전송을 켰을 때 기동에 실패한다
+	implementation 'org.springframework.boot:spring-boot-opentelemetry'
 	implementation "org.springdoc:springdoc-openapi-starter-webmvc-ui:${springdocVersion}"
 	implementation "io.github.openfeign.querydsl:querydsl-jpa:${querydslVersion}"
 	// 배치가 서버 여러 대(배포 중 겹치는 컨테이너 포함)에서 한 번만 돌도록 DB 잠금 테이블로 막는다

@@ -8,7 +8,7 @@ locals {
   admin_parameter_prefix = "/sniptext/admin"
 
   # 비밀이 아닌 설정: 테라폼이 값까지 넣는다
-  app_settings = {
+  app_settings = merge({
     SPRING_PROFILES_ACTIVE = var.spring_profile
     DB_URL                 = "jdbc:mysql://${aws_db_instance.main.address}:${aws_db_instance.main.port}/${var.app_db_schema}?sslMode=REQUIRED"
     DB_USERNAME            = var.app_db_username
@@ -19,17 +19,24 @@ locals {
     AUTH_COOKIE_SAME_SITE  = var.auth_cookie_same_site
     AI_PROVIDER            = "anthropic"
     AI_MODEL               = var.ai_model
-  }
+    }, local.metrics_enabled ? {
+    METRICS_EXPORT_ENABLED = "true"
+    METRICS_EXPORT_URL     = var.metrics_export_url
+  } : {})
+
+  # 지표 전송 (#149). 주소를 넣기 전에는 관련 파라미터를 만들지 않는다.
+  # 인증값 자리(CHANGE_ME)만 먼저 생기면 deploy.sh가 배포를 멈추기 때문이다
+  metrics_enabled = var.metrics_export_url != ""
 
   # 사람이 aws ssm put-parameter --overwrite로 실제 값을 넣는 비밀. 테라폼은 CHANGE_ME 자리만 만든다
   # deploy.sh는 CHANGE_ME가 남아 있으면 기동하지 않는다
-  app_secrets = toset([
+  app_secrets = toset(concat([
     "DB_PASSWORD",
     "JWT_SECRET",
     "CONTENT_ENCRYPTION_KEY",
     "GOOGLE_CLIENT_SECRET",
     "AI_API_KEY",
-  ])
+  ], local.metrics_enabled ? ["METRICS_EXPORT_AUTH"] : []))
 }
 
 resource "aws_ssm_parameter" "setting" {

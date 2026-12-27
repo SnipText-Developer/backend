@@ -117,7 +117,7 @@ mysql -h 127.0.0.1 -P 13306 -u sniptext_admin -p
 
 ## 비밀값 넣기 (사람)
 
-테라폼은 아래 5개를 `CHANGE_ME`로만 만든다. 실제 값은 `put-parameter --overwrite`로 넣는다. 테라폼은 이 값을 다시 덮지 않고 상태 파일에도 적지 않는다.
+테라폼은 아래 6개를 `CHANGE_ME`로만 만든다. 실제 값은 `put-parameter --overwrite`로 넣는다. 테라폼은 이 값을 다시 덮지 않고 상태 파일에도 적지 않는다.
 
 | 이름 | 값 |
 | --- | --- |
@@ -126,6 +126,7 @@ mysql -h 127.0.0.1 -P 13306 -u sniptext_admin -p
 | `CONTENT_ENCRYPTION_KEY` | Base64 32바이트. **잃으면 저장된 본문을 복구할 수 없다** → 따로 안전하게 보관 |
 | `GOOGLE_CLIENT_SECRET` | 구글 클라우드 콘솔 |
 | `AI_API_KEY` | Anthropic 콘솔 |
+| `METRICS_EXPORT_AUTH` | `Basic ` 뒤에 `인스턴스 ID:토큰`을 Base64로 바꾼 값. 토큰은 Grafana Cloud의 Cloud access policies에서 `metrics:write` 권한만 주고 만든다 |
 
 ```powershell
 # 예: 키 만들기 (파워셸)
