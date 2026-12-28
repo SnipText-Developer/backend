@@ -8,6 +8,7 @@ import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import com.sniptext.domain.auth.entity.ClientType;
 import com.sniptext.domain.auth.entity.RefreshToken;
 
 public interface RefreshTokenRepository extends JpaRepository<RefreshToken, Long> {
@@ -45,5 +46,12 @@ public interface RefreshTokenRepository extends JpaRepository<RefreshToken, Long
 	@Modifying(flushAutomatically = true, clearAutomatically = true)
 	@Query("update RefreshToken t set t.revokedAt = :now where t.userId = :userId and t.revokedAt is null")
 	int revokeAllByUserId(@Param("userId") Long userId, @Param("now") LocalDateTime now);
+
+	/** 회원의 재발급 토큰 중 한 발급처의 것만 모두 폐기한다 (웹 토큰 탈취가 의심될 때 확장 토큰 폐기). */
+	@Modifying(flushAutomatically = true, clearAutomatically = true)
+	@Query("update RefreshToken t set t.revokedAt = :now "
+		+ "where t.userId = :userId and t.clientType = :clientType and t.revokedAt is null")
+	int revokeAllByUserIdAndClientType(@Param("userId") Long userId, @Param("clientType") ClientType clientType,
+		@Param("now") LocalDateTime now);
 
 }
