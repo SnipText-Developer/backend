@@ -17,7 +17,7 @@ import com.jayway.jsonpath.DocumentContext;
 import com.jayway.jsonpath.JsonPath;
 import com.sniptext.support.IntegrationTestSupport;
 
-/** 명세 1~4번과 S2 23번의 스웨거 문서(/v3/api-docs). Docs 인터페이스의 설명이 실제 문서에 들어가는지 확인한다. */
+/** 명세 1~4번과 S2 23·24번의 스웨거 문서(/v3/api-docs). Docs 인터페이스의 설명이 실제 문서에 들어가는지 확인한다. */
 class AuthApiDocsTest extends IntegrationTestSupport {
 
 	private static final String AUTH_TAG = "인증";
@@ -27,9 +27,10 @@ class AuthApiDocsTest extends IntegrationTestSupport {
 		"1, /api/v1/auth/login",
 		"2, /api/v1/auth/signup",
 		"3, /api/v1/auth/reissue",
-		"4, /api/v1/auth/logout"
+		"4, /api/v1/auth/logout",
+		"24, /api/v1/auth/extension/token"
 	})
-	@DisplayName("1~4번은 인증 태그에 summary가 있고, 접근 토큰 없이 부르므로 전역 Bearer 요구를 지워 자물쇠 없이 표시된다")
+	@DisplayName("1~4·24번은 인증 태그에 summary가 있고, 접근 토큰 없이 부르므로 전역 Bearer 요구를 지워 자물쇠 없이 표시된다")
 	void operationHasTagSummaryAndNoSecurity(int number, String path) throws Exception {
 		Map<String, Object> operation = apiDocs().read("$.paths['" + path + "'].post");
 
@@ -74,9 +75,10 @@ class AuthApiDocsTest extends IntegrationTestSupport {
 	@ParameterizedTest(name = "{0}")
 	@CsvSource({
 		"AuthLoginRequest, code|codeVerifier|redirectUri|provider",
-		"AuthSignUpRequest, signupToken|termsAgreed"
+		"AuthSignUpRequest, signupToken|termsAgreed",
+		"AuthExtensionTokenRequest, linkCode"
 	})
-	@DisplayName("1·2번 요청 본문 필드는 모두 필수이고 설명이 있다")
+	@DisplayName("1·2·24번 요청 본문 필드는 모두 필수이고 설명이 있다")
 	void requestFieldsHaveDescriptions(String schema, String fields) throws Exception {
 		DocumentContext docs = apiDocs();
 		Map<String, Map<String, Object>> properties = docs.read("$.components.schemas." + schema + ".properties");
