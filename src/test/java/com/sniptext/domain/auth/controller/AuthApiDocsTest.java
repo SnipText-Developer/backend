@@ -17,7 +17,7 @@ import com.jayway.jsonpath.DocumentContext;
 import com.jayway.jsonpath.JsonPath;
 import com.sniptext.support.IntegrationTestSupport;
 
-/** 명세 1~4번의 스웨거 문서(/v3/api-docs). Docs 인터페이스의 설명이 실제 문서에 들어가는지 확인한다. */
+/** 명세 1~4번과 S2 23번의 스웨거 문서(/v3/api-docs). Docs 인터페이스의 설명이 실제 문서에 들어가는지 확인한다. */
 class AuthApiDocsTest extends IntegrationTestSupport {
 
 	private static final String AUTH_TAG = "인증";
@@ -60,6 +60,17 @@ class AuthApiDocsTest extends IntegrationTestSupport {
 			.allSatisfy(ref -> assertThat(ref).endsWith("ApiResponseAuthSignUpResponse"));
 	}
 
+	@Test
+	@DisplayName("23번 연결 코드 발급은 로그인이 필요해 자물쇠가 남고, 201로 표시된다")
+	void extensionLinkCodeRequiresLogin() throws Exception {
+		Map<String, Object> operation = apiDocs().read("$.paths['/api/v1/auth/extension/link-codes'].post");
+
+		assertThat((List<String>)operation.get("tags")).containsExactly(AUTH_TAG);
+		assertThat((String)operation.get("summary")).isNotBlank();
+		assertThat(operation).doesNotContainKey("security");
+		assertThat((Map<String, Object>)operation.get("responses")).containsOnlyKeys("201");
+	}
+
 	@ParameterizedTest(name = "{0}")
 	@CsvSource({
 		"AuthLoginRequest, code|codeVerifier|redirectUri|provider",
@@ -79,8 +90,8 @@ class AuthApiDocsTest extends IntegrationTestSupport {
 	}
 
 	@ParameterizedTest(name = "{0}")
-	@CsvSource({"/api/v1/auth/reissue", "/api/v1/auth/logout"})
-	@DisplayName("3·4번은 재발급 토큰을 설명이 있는 쿠키 파라미터로만 받고 서블릿 응답 객체는 노출하지 않는다")
+	@CsvSource({"/api/v1/auth/reissue", "/api/v1/auth/logout", "/api/v1/auth/extension/link-codes"})
+	@DisplayName("3·4·23번은 재발급 토큰을 설명이 있는 쿠키 파라미터로만 받고 회원 번호와 서블릿 응답 객체는 노출하지 않는다")
 	void cookieParameterOnly(String path) throws Exception {
 		List<Map<String, Object>> parameters = apiDocs().read("$.paths['" + path + "'].post.parameters");
 

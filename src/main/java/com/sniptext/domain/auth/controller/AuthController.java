@@ -11,6 +11,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.sniptext.domain.auth.controller.dto.AuthExtensionLinkCodeResponse;
 import com.sniptext.domain.auth.controller.dto.AuthLoginRequest;
 import com.sniptext.domain.auth.controller.dto.AuthLoginResponse;
 import com.sniptext.domain.auth.controller.dto.AuthReissueResponse;
@@ -18,14 +19,17 @@ import com.sniptext.domain.auth.controller.dto.AuthSignUpRequest;
 import com.sniptext.domain.auth.controller.dto.AuthSignUpResponse;
 import com.sniptext.domain.auth.service.AuthCommandService;
 import com.sniptext.domain.auth.service.RefreshTokenIssuer;
+import com.sniptext.domain.auth.service.dto.command.AuthExtensionLinkCodeIssueCommand;
 import com.sniptext.domain.auth.service.dto.command.AuthLogoutCommand;
 import com.sniptext.domain.auth.service.dto.command.AuthReissueCommand;
+import com.sniptext.domain.auth.service.dto.result.AuthExtensionLinkCodeResult;
 import com.sniptext.domain.auth.service.dto.result.AuthLoginResult;
 import com.sniptext.domain.auth.service.dto.result.AuthReissueResult;
 import com.sniptext.domain.auth.service.dto.result.AuthSignUpResult;
 import com.sniptext.global.exception.BusinessException;
 import com.sniptext.global.response.ApiResponse;
 import com.sniptext.global.response.ResultCode;
+import com.sniptext.global.security.LoginUser;
 
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
@@ -34,6 +38,7 @@ import lombok.RequiredArgsConstructor;
 /**
  * 로그인·가입·재발급·로그아웃 (로그인 불필요, 캐시 금지). 재발급 토큰은 본문이 아니라 HttpOnly·Secure 쿠키로만 내보낸다.
  * 쿠키 경로를 인증 API로 좁혀 다른 API 요청에는 재발급 토큰이 실려 가지 않게 한다.
+ * 확장 연결 코드 발급만 로그인이 필요하다 (SecurityConfig에 이 경로만 따로 막아 둔다).
  */
 @RestController
 @RequestMapping("/api/v1/auth")
@@ -96,6 +101,18 @@ public class AuthController implements AuthControllerDocs {
 		authCommandService.logout(new AuthLogoutCommand(refreshToken));
 
 		return withRefreshTokenCookie(AuthSuccessCode.LOGGED_OUT, null, refreshTokenCookie("", Duration.ZERO));
+	}
+
+	/** 쿠키는 확인만 한다. 재발급과 겹쳤을 때 방금 바뀐 새 쿠키를 지우지 않도록, 실패해도 쿠키를 지우지 않는다. */
+	@Override
+	@PostMapping("/extension/link-codes")
+	public ResponseEntity<ApiResponse<AuthExtensionLinkCodeResponse>> issueExtensionLinkCode(@LoginUser Long userId,
+		@CookieValue(name = REFRESH_TOKEN_COOKIE, required = false) String refreshToken) {
+
+		AuthExtensionLinkCodeResult result = authCommandService.issueExtensionLinkCode(
+			new AuthExtensionLinkCodeIssueCommand(userId, refreshToken));
+
+		return ApiResponse.success(AuthSuccessCode.EXTENSION_LINK_CODE_ISSUED, AuthExtensionLinkCodeResponse.from(result));
 	}
 
 	private <T> ResponseEntity<ApiResponse<T>> withRefreshToken(ResultCode resultCode, T response, String refreshToken) {

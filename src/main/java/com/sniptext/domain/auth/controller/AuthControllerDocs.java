@@ -2,12 +2,14 @@ package com.sniptext.domain.auth.controller;
 
 import org.springframework.http.ResponseEntity;
 
+import com.sniptext.domain.auth.controller.dto.AuthExtensionLinkCodeResponse;
 import com.sniptext.domain.auth.controller.dto.AuthLoginRequest;
 import com.sniptext.domain.auth.controller.dto.AuthLoginResponse;
 import com.sniptext.domain.auth.controller.dto.AuthReissueResponse;
 import com.sniptext.domain.auth.controller.dto.AuthSignUpRequest;
 import com.sniptext.domain.auth.controller.dto.AuthSignUpResponse;
 import com.sniptext.global.response.ApiResponse;
+import com.sniptext.global.security.LoginUser;
 
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -17,10 +19,10 @@ import jakarta.servlet.http.HttpServletResponse;
 
 /**
  * 인증 API의 스웨거 설명. 매핑·검증은 {@link AuthController}에 있다.
- * 자세한 규칙은 docs/s1-api-spec.md 1~4번이 기준이다.
- * 네 API 모두 접근 토큰 없이 호출하므로 빈 @SecurityRequirements로 전역 Bearer 요구(자물쇠)를 지운다.
+ * 자세한 규칙은 docs/s1-api-spec.md 1~4번, docs/s2-api-spec.md 23번이 기준이다.
+ * 1~4번은 접근 토큰 없이 호출하므로 빈 @SecurityRequirements로 전역 Bearer 요구(자물쇠)를 지운다. 23번은 로그인이 필요해 그대로 둔다.
  */
-@Tag(name = "인증", description = "구글 로그인·약관 동의 후 가입·접근 토큰 재발급·로그아웃")
+@Tag(name = "인증", description = "구글 로그인·약관 동의 후 가입·접근 토큰 재발급·로그아웃·확장 연결 코드 발급")
 public interface AuthControllerDocs {
 
 	@Operation(summary = "구글 로그인",
@@ -51,6 +53,15 @@ public interface AuthControllerDocs {
 			+ "쿠키가 없거나 이미 만료·폐기된 토큰이어도 성공입니다.")
 	@SecurityRequirements
 	ResponseEntity<ApiResponse<Void>> logout(
+		@Parameter(description = "브라우저가 자동으로 보내는 재발급 토큰 쿠키. 화면에서 직접 넣지 않습니다") String refreshToken);
+
+	@Operation(summary = "확장 연결 코드 발급",
+		description = "웹(대시보드)에 로그인된 상태에서 부르고, 받은 코드를 곧바로 크롬 확장에 메시지로 넘깁니다. "
+			+ "코드는 1분 안에 한 번만 쓸 수 있습니다. 화면에 보여주거나 주소에 넣지 않습니다. "
+			+ "재발급 토큰 쿠키도 확인하므로 credentials: 'include'로 호출합니다. "
+			+ "AUTH401_5면 재발급(3번) 후 한 번만 다시 부르고, 재발급도 실패하면 로그인 화면으로 보냅니다.")
+	@io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "201", description = "발급 성공")
+	ResponseEntity<ApiResponse<AuthExtensionLinkCodeResponse>> issueExtensionLinkCode(@LoginUser Long userId,
 		@Parameter(description = "브라우저가 자동으로 보내는 재발급 토큰 쿠키. 화면에서 직접 넣지 않습니다") String refreshToken);
 
 }

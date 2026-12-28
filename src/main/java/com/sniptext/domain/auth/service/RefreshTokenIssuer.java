@@ -56,7 +56,8 @@ public class RefreshTokenIssuer {
 		return rawToken;
 	}
 
-	private static String generate() {
+	/** 추측할 수 없는 32바이트 임의값 (URL에 써도 되는 글자만, 43자). 확장 연결 코드도 같은 방식으로 만든다. */
+	static String generate() {
 		byte[] bytes = new byte[TOKEN_BYTES];
 		RANDOM.nextBytes(bytes);
 		return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);

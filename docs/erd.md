@@ -266,6 +266,7 @@ erDiagram
 - 외래키 `user_id` → `users.id` (삭제 시 CASCADE)
 - 사용 처리는 `used_at IS NULL AND expires_at > 지금` 조건부 수정으로 한다. 같은 코드로 동시에 두 번 와도 하나만 성공
 - 같은 회원이 여러 번 발급해도 이전 코드를 지우지 않음 (각자 1분 뒤 만료)
+- 웹 로그아웃(4번) 때 그 회원의 안 쓴 코드(`used_at IS NULL`)를 삭제. 교환(24번)도 회원 행을 먼저 잠가 로그아웃과 순서를 정함
 - 만료된 코드는 매일 04:00 배치로 삭제 (UT 뒤 추가. 1분 뒤에는 쓸 수 없으므로 남아 있어도 동작에 문제 없음)
 
 ## 4. 설계 메모
@@ -349,7 +350,7 @@ ALTER TABLE social_accounts
 새 테이블 하나만 추가합니다. 기존 테이블은 바뀌지 않습니다.
 
 ```sql
--- V{yyyyMMddHHmm}__create_extension_link_codes.sql
+-- V202612261400__create_extension_link_codes.sql
 CREATE TABLE extension_link_codes (
     id                           BIGINT NOT NULL AUTO_INCREMENT COMMENT 'ID',
     user_id                      BIGINT NOT NULL COMMENT '회원 ID',

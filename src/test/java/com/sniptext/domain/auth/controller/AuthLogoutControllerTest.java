@@ -24,8 +24,11 @@ import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import com.sniptext.domain.auth.entity.RefreshToken;
+import com.sniptext.domain.auth.repository.ExtensionLinkCodeRepository;
 import com.sniptext.domain.auth.repository.RefreshTokenRepository;
+import com.sniptext.domain.auth.service.AuthCommandService;
 import com.sniptext.domain.auth.service.RefreshTokenIssuer;
+import com.sniptext.domain.auth.service.dto.command.AuthExtensionLinkCodeIssueCommand;
 import com.sniptext.domain.user.repository.UserRepository;
 import com.sniptext.fixture.RefreshTokenFixture;
 import com.sniptext.fixture.UserFixture;
@@ -51,6 +54,12 @@ class AuthLogoutControllerTest extends IntegrationTestSupport {
 
 	@Autowired
 	private RefreshTokenRepository refreshTokenRepository;
+
+	@Autowired
+	private ExtensionLinkCodeRepository extensionLinkCodeRepository;
+
+	@Autowired
+	private AuthCommandService authCommandService;
 
 	@Autowired
 	private RefreshTokenIssuer refreshTokenIssuer;
@@ -102,6 +111,19 @@ class AuthLogoutControllerTest extends IntegrationTestSupport {
 		assertThat(refreshTokenRepository.findAll()).hasSize(3).allMatch(RefreshToken::isRevoked);
 		reissue(otherLogin).andExpect(status().isUnauthorized())
 			.andExpect(jsonPath("$.code").value("AUTH401_5"));
+	}
+
+	@Test
+	@DisplayName("로그아웃하면 아직 쓰지 않은 확장 연결 코드도 무효가 되고, 쿠키 없는 로그아웃은 코드를 건드리지 않는다")
+	void invalidatesExtensionLinkCodes() throws Exception {
+		String token = login();
+		authCommandService.issueExtensionLinkCode(new AuthExtensionLinkCodeIssueCommand(userId, token));
+
+		mockMvc.perform(post(PATH)).andExpect(status().isOk());
+		assertThat(extensionLinkCodeRepository.count()).isEqualTo(1);
+
+		logout(token).andExpect(status().isOk());
+		assertThat(extensionLinkCodeRepository.count()).isZero();
 	}
 
 	@Test

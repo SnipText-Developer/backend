@@ -1,8 +1,9 @@
-# SNIPTEXT API 명세 (S2 크롬 확장) v0.2
+# SNIPTEXT API 명세 (S2 크롬 확장) v0.3
 
 | 항목 | 내용 |
 | --- | --- |
-| 버전 | v0.2 (2026-11-22, UT 전 확정) |
+| 버전 | v0.3 (2026-12-26) |
+| v0.2 대비 | 23번이 웹의 재발급 토큰 쿠키도 확인(로그아웃 뒤 남은 접근 토큰으로 발급 방지). 23번 에러에 `AUTH401_5`·`USER404_1` 추가. 웹 로그아웃(S1 4번) 때 안 쓴 연결 코드도 삭제 |
 | v0.1 대비 | 웹 주소를 실제 주소(`sniptext.kr`)로 수정. 자동 연결(흐름 A) 조건 추가: 확장에서 직접 로그아웃한 뒤에는 자동 연결하지 않음(기능명세 COM-06·EXT-02). 확장의 모든 API 호출은 백그라운드 서비스 워커에서. 확인 필요 표 정리(로그아웃 범위 확정, 네이버 버튼 숨김 추가). API·응답 형식 변경 없음 |
 | 기준 문서 | 크롬 확장 프로그램 기능명세서 RD 1.0.1, 피그마 "확장 v1.0.1", S1 API 명세 v0.8, ERD v0.8 |
 | 기본 경로 | `/api/v1` |
@@ -14,7 +15,7 @@
 
 | # | 도메인 | 메서드 | URI | 설명 | 로그인 | 캐시 |
 | --- | --- | --- | --- | --- | --- | --- |
-| 23 | 인증 | POST | `/api/v1/auth/extension/link-codes` | 확장 연결 코드 발급 (웹에 로그인된 상태에서 확장 자동 로그인) | 필요 | 금지 |
+| 23 | 인증 | POST | `/api/v1/auth/extension/link-codes` | 확장 연결 코드 발급 (웹에 로그인된 상태에서 확장 자동 로그인) | 필요 (+ 재발급 토큰 쿠키) | 금지 |
 | 24 | 인증 | POST | `/api/v1/auth/extension/token` | 연결 코드로 확장 토큰 발급 | 불필요 | 금지 |
 | 25 | 인증 | POST | `/api/v1/auth/extension/reissue` | 확장 접근 토큰 재발급 (재발급 토큰 교체) | 불필요 | 금지 |
 | 26 | 인증 | POST | `/api/v1/auth/extension/logout` | 확장 로그아웃 | 불필요 | 금지 |
@@ -58,7 +59,7 @@ S1 공통 규칙 1~11장은 그대로 적용합니다. 아래는 확장에만 �
    → 확장 미설치면 응답 없음 (끝)
    → { loggedIn: true } 이면 끝
    → { loggedIn: false, autoLink: false } 이면 끝 (확장에서 직접 로그아웃한 상태)
-2. 확장이 { loggedIn: false, autoLink: true } 로 답하면 웹이 23번으로 연결 코드 발급
+2. 확장이 { loggedIn: false, autoLink: true } 로 답하면 웹이 23번으로 연결 코드 발급 (재발급 토큰 쿠키 필요, credentials: 'include')
 3. 웹이 확장에 연결 코드 전달
    chrome.runtime.sendMessage(확장 ID, { type: "SNIPTEXT_LINK", linkCode })
 4. 확장(백그라운드)이 24번으로 교환 → 접근·재발급 토큰 저장 → 27번으로 목록 받기
@@ -176,7 +177,7 @@ PRD F3 합의대로 "같은 브라우저는 즉시, 다른 기기는 최대 1분
 - 배치: 매일 04:00 재발급 토큰 정리 때 만료된 연결 코드도 함께 삭제 (UT 뒤에 추가해도 됨. 코드는 1분 뒤 쓸 수 없으므로 남아 있어도 동작에 문제 없음)
 
 ```sql
--- V{yyyyMMddHHmm}__create_extension_link_codes.sql
+-- V202612261400__create_extension_link_codes.sql
 CREATE TABLE extension_link_codes (
     id                           BIGINT NOT NULL AUTO_INCREMENT COMMENT 'ID',
     user_id                      BIGINT NOT NULL COMMENT '회원 ID',
@@ -202,7 +203,7 @@ CREATE TABLE extension_link_codes (
 | --- | --- |
 | 설명 | 확장 연결 코드 발급 (웹에 로그인된 상태에서 확장 자동 로그인) |
 | 관련 기능 | COM-06, EXT-01-1, EXT-01-2 |
-| 로그인 | 필요 (웹의 접근 토큰) |
+| 로그인 | 필요 (웹의 접근 토큰 + 재발급 토큰 쿠키) |
 | 캐시 | no-store |
 
 #### Request
@@ -211,6 +212,7 @@ CREATE TABLE extension_link_codes (
 
 ```
 Authorization: Bearer accessToken
+Cookie: refreshToken=...
 Content-Type: application/json
 ```
 
@@ -226,6 +228,7 @@ Content-Type: application/json
 
 ```
 POST /api/v1/auth/extension/link-codes
+Cookie: refreshToken=...
 ```
 
 #### Response
@@ -253,7 +256,10 @@ POST /api/v1/auth/extension/link-codes
 
 ##### Error Code
 
-이 API 전용 에러 없음 (공통 에러만)
+| HttpStatus | ResultCode | ErrorMessage | Description |
+| --- | --- | --- | --- |
+| 401 | AUTH401_5 | 다시 로그인해주세요. | 재발급 토큰 쿠키가 없음·만료·폐기(로그아웃), 다른 회원의 토큰이거나 웹 토큰이 아님 |
+| 404 | USER404_1 | 회원 정보를 찾을 수 없어요. | 탈퇴한 회원의 토큰 |
 
 ##### 비고
 
@@ -262,6 +268,10 @@ POST /api/v1/auth/extension/link-codes
 - **1분 안에 한 번만** 쓸 수 있습니다. 웹은 받은 즉시 확장에 넘깁니다.
 - 코드를 화면에 보여주거나 주소에 넣지 않습니다 (메시지로만 전달).
 - 같은 회원이 여러 번 발급해도 이전 코드를 지우지 않습니다 (각자 1분 뒤 만료).
+- 접근 토큰과 함께 웹의 재발급 토큰 쿠키가 유효한지도 확인합니다. 로그아웃 뒤 남은 접근 토큰으로 코드를 발급받지 못하게 하기 위해서입니다.
+- 프론트는 `credentials: 'include'`로 호출합니다. 쿠키는 확인만 하고 새것으로 바꾸지 않습니다.
+- `AUTH401_5`여도 쿠키를 지우지 않고 계보도 폐기하지 않습니다. 재발급과 겹치면 방금 교체된 새 쿠키를 지우거나 정상 세션을 끊을 수 있기 때문입니다.
+- 프론트는 재발급(3번)이 진행 중이면 끝난 뒤에 부릅니다. `AUTH401_5`를 받으면 바로 로그아웃하지 않고 재발급 후 한 번만 다시 부르고, 재발급도 실패하면 로그인 화면으로 갑니다.
 
 ---
 

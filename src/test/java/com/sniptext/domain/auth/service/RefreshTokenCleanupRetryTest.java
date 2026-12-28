@@ -22,6 +22,7 @@ import org.springframework.dao.CannotAcquireLockException;
 import org.springframework.transaction.support.TransactionCallback;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import com.sniptext.domain.auth.repository.ExtensionLinkCodeRepository;
 import com.sniptext.domain.auth.repository.RefreshTokenRepository;
 import com.sniptext.domain.auth.repository.SocialAccountRepository;
 import com.sniptext.domain.user.service.UserCommandService;
@@ -44,6 +45,9 @@ class RefreshTokenCleanupRetryTest {
 
 	@Mock
 	private RefreshTokenRepository refreshTokenRepository;
+
+	@Mock
+	private ExtensionLinkCodeRepository extensionLinkCodeRepository;
 
 	@Spy
 	private MutableClock clock = new MutableClock(NOW);
