@@ -3,6 +3,8 @@ package com.sniptext.domain.auth.controller;
 import org.springframework.http.ResponseEntity;
 
 import com.sniptext.domain.auth.controller.dto.AuthExtensionLinkCodeResponse;
+import com.sniptext.domain.auth.controller.dto.AuthExtensionTokenRequest;
+import com.sniptext.domain.auth.controller.dto.AuthExtensionTokenResponse;
 import com.sniptext.domain.auth.controller.dto.AuthLoginRequest;
 import com.sniptext.domain.auth.controller.dto.AuthLoginResponse;
 import com.sniptext.domain.auth.controller.dto.AuthReissueResponse;
@@ -19,10 +21,10 @@ import jakarta.servlet.http.HttpServletResponse;
 
 /**
  * 인증 API의 스웨거 설명. 매핑·검증은 {@link AuthController}에 있다.
- * 자세한 규칙은 docs/s1-api-spec.md 1~4번, docs/s2-api-spec.md 23번이 기준이다.
- * 1~4번은 접근 토큰 없이 호출하므로 빈 @SecurityRequirements로 전역 Bearer 요구(자물쇠)를 지운다. 23번은 로그인이 필요해 그대로 둔다.
+ * 자세한 규칙은 docs/s1-api-spec.md 1~4번, docs/s2-api-spec.md 23·24번이 기준이다.
+ * 1~4번과 24번은 접근 토큰 없이 호출하므로 빈 @SecurityRequirements로 전역 Bearer 요구(자물쇠)를 지운다. 23번은 로그인이 필요해 그대로 둔다.
  */
-@Tag(name = "인증", description = "구글 로그인·약관 동의 후 가입·접근 토큰 재발급·로그아웃·확장 연결 코드 발급")
+@Tag(name = "인증", description = "구글 로그인·약관 동의 후 가입·접근 토큰 재발급·로그아웃·확장 연결")
 public interface AuthControllerDocs {
 
 	@Operation(summary = "구글 로그인",
@@ -63,5 +65,12 @@ public interface AuthControllerDocs {
 	@io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "201", description = "발급 성공")
 	ResponseEntity<ApiResponse<AuthExtensionLinkCodeResponse>> issueExtensionLinkCode(@LoginUser Long userId,
 		@Parameter(description = "브라우저가 자동으로 보내는 재발급 토큰 쿠키. 화면에서 직접 넣지 않습니다") String refreshToken);
+
+	@Operation(summary = "연결 코드로 확장 토큰 발급",
+		description = "크롬 확장의 백그라운드에서만 부릅니다. 23번에서 받은 코드를 접근 토큰(30분)과 재발급 토큰(14일)으로 바꿉니다. "
+			+ "재발급 토큰은 쿠키가 아니라 응답 본문으로 주므로 쿠키 없이 호출합니다 (credentials: 'omit'). "
+			+ "코드는 한 번만 쓸 수 있어, AUTH401_6이면 같은 코드로 다시 부르지 말고 웹에서 새 코드를 받습니다.")
+	@SecurityRequirements
+	ResponseEntity<ApiResponse<AuthExtensionTokenResponse>> issueExtensionToken(AuthExtensionTokenRequest request);
 
 }

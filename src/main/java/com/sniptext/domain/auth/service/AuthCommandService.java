@@ -24,11 +24,13 @@ import com.sniptext.domain.auth.repository.ExtensionLinkCodeRepository;
 import com.sniptext.domain.auth.repository.RefreshTokenRepository;
 import com.sniptext.domain.auth.repository.SocialAccountRepository;
 import com.sniptext.domain.auth.service.dto.command.AuthExtensionLinkCodeIssueCommand;
+import com.sniptext.domain.auth.service.dto.command.AuthExtensionTokenIssueCommand;
 import com.sniptext.domain.auth.service.dto.command.AuthLoginCommand;
 import com.sniptext.domain.auth.service.dto.command.AuthLogoutCommand;
 import com.sniptext.domain.auth.service.dto.command.AuthReissueCommand;
 import com.sniptext.domain.auth.service.dto.command.AuthSignUpCommand;
 import com.sniptext.domain.auth.service.dto.result.AuthExtensionLinkCodeResult;
+import com.sniptext.domain.auth.service.dto.result.AuthExtensionTokenResult;
 import com.sniptext.domain.auth.service.dto.result.AuthLoginResult;
 import com.sniptext.domain.auth.service.dto.result.AuthReissueResult;
 import com.sniptext.domain.auth.service.dto.result.AuthSignUpResult;
@@ -47,7 +49,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
 /**
- * 로그인·가입·재발급·로그아웃과 확장 연결 코드 발급. 클래스에 @Transactional을 붙이지 않는다.
+ * 로그인·가입·재발급·로그아웃과 확장 연결(코드 발급·토큰 발급). 클래스에 @Transactional을 붙이지 않는다.
  * 구글 호출(최대 수 초) 동안 DB 연결을 잡고 있지 않도록, DB 작업만 TransactionTemplate으로 묶는다.
  */
 @Slf4j
@@ -69,6 +71,12 @@ public class AuthCommandService {
 
 	/** 연결 코드임을 알아볼 수 있게 붙이는 머리말 (명세 예시와 같은 모양) */
 	private static final String EXTENSION_LINK_CODE_PREFIX = "lc_";
+
+	/**
+	 * 확장에 알려 주는 접근 토큰 수명. JwtTokenProvider의 수명과 같아야 한다.
+	 * 다르면 확장이 만료된 토큰을 계속 쓰게 되므로, 토큰에 담긴 만료 시각과 같은지 통합 테스트가 확인한다.
+	 */
+	private static final Duration ACCESS_TOKEN_TTL = Duration.ofMinutes(30);
 
 	private final GoogleAuthCodeClient googleAuthCodeClient;
 	private final SocialAccountRepository socialAccountRepository;
@@ -155,7 +163,16 @@ public class AuthCommandService {
 				return Optional.<AuthReissueResult>empty();
 			}
 			if (current.isRevoked() || refreshTokenRepository.revokeIfActive(current.getId(), now) == 0) {
+				// 계보를 폐기하면 알 수 없으므로 먼저 확인한다. 폐기된 행 수에는 만료된 토큰도 섞여 있어 쓰지 않는다
+				boolean familyAlive = refreshTokenRepository.existsByFamilyIdAndRevokedAtIsNullAndExpiresAtAfter(
+					token.getFamilyId(), now);
 				refreshTokenRepository.revokeFamily(token.getFamilyId(), now);
+				// 훔친 웹 토큰으로 확장 토큰까지 받아 뒀을 수 있어 확장 연결도 끊는다. 계보에 살아 있는 토큰이 없었으면
+				// 로그아웃·만료 뒤 남은 옛 토큰일 수 있으므로, 그 토큰 하나로 멀쩡한 확장이 끊기지 않게 그대로 둔다
+				if (familyAlive && token.getClientType() == ClientType.WEB) {
+					refreshTokenRepository.revokeAllByUserIdAndClientType(token.getUserId(), ClientType.EXTENSION, now);
+					extensionLinkCodeRepository.deleteUnusedByUserId(token.getUserId());
+				}
 				// 탈취 말고도 로그아웃 뒤 남은 탭·확장의 요청이 같은 경로를 탄다
 				log.warn("폐기된 재발급 토큰으로 재발급 시도(재사용 또는 로그아웃 뒤 요청), 계보 폐기: userId={}, familyId={}",
 					token.getUserId(), token.getFamilyId());
@@ -224,6 +241,31 @@ public class AuthCommandService {
 			extensionLinkCodeRepository.save(
 				ExtensionLinkCode.create(token.getUserId(), RefreshTokenIssuer.hash(linkCode), expiresAt));
 			return new AuthExtensionLinkCodeResult(linkCode, expiresAt);
+		});
+	}
+
+	/**
+	 * 연결 코드를 한 번 쓰고 확장용 접근 토큰과 재발급 토큰을 발급한다 (S2 명세 24번).
+	 * 코드가 없거나 만료(1분)됐거나 이미 쓰였으면 AUTH401_6, 탈퇴한 회원이면 USER404_1이다.
+	 */
+	public AuthExtensionTokenResult issueExtensionToken(AuthExtensionTokenIssueCommand command) {
+		ExtensionLinkCode linkCode = extensionLinkCodeRepository.findByCodeHash(RefreshTokenIssuer.hash(command.linkCode()))
+			.orElseThrow(() -> new BusinessException(AuthErrorCode.EXTENSION_LINK_CODE_INVALID));
+		Long userId = linkCode.getUserId();
+		return transactionTemplate.execute(status -> {
+			// 회원 행을 먼저 잠가 같은 회원의 로그아웃과 순서를 정한다. 로그아웃이 먼저면 코드가 지워져 있어 아래에서 막히고,
+			// 이 요청이 먼저면 여기서 만든 토큰을 로그아웃이 폐기한다
+			userCommandService.lockUser(userId);
+			// 만료 시각은 토큰을 만들기 전 시각으로 계산한다. 실제 만료보다 늦게 알려 주는 일이 없다
+			LocalDateTime now = LocalDateTime.now(clock);
+			if (extensionLinkCodeRepository.useIfAvailable(linkCode.getId(), now) == 0) {
+				throw new BusinessException(AuthErrorCode.EXTENSION_LINK_CODE_INVALID);
+			}
+			String refreshToken = refreshTokenIssuer.issueForExtensionLink(userId);
+			return new AuthExtensionTokenResult(
+				jwtTokenProvider.issueAccessToken(userId), now.plus(ACCESS_TOKEN_TTL),
+				refreshToken, now.plus(RefreshTokenIssuer.TTL),
+				userQueryService.getDetail(userId));
 		});
 	}
 

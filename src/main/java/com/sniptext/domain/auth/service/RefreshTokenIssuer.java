@@ -22,7 +22,7 @@ import com.sniptext.domain.auth.repository.RefreshTokenRepository;
 import lombok.RequiredArgsConstructor;
 
 /**
- * 재발급 토큰 발급. 원문은 쿠키로만 내보내고 DB에는 SHA-256 해시만 저장한다.
+ * 재발급 토큰 발급. 원문은 웹에는 쿠키로, 확장에는 응답 본문으로 내보내고 DB에는 SHA-256 해시만 저장한다.
  * 토큰 저장이 회원 저장과 함께 커밋되도록 호출자 트랜잭션 안에서만 동작하게 강제한다.
  */
 @Component
@@ -41,6 +41,12 @@ public class RefreshTokenIssuer {
 	@Transactional(propagation = Propagation.MANDATORY)
 	public String issueForNewLogin(Long userId) {
 		return issue(userId, ClientType.WEB, UUID.randomUUID().toString());
+	}
+
+	/** 확장 연결의 재발급 토큰을 저장하고 원문을 돌려준다. 웹 세션과 따로 관리하도록 계보를 새로 만든다. */
+	@Transactional(propagation = Propagation.MANDATORY)
+	public String issueForExtensionLink(Long userId) {
+		return issue(userId, ClientType.EXTENSION, UUID.randomUUID().toString());
 	}
 
 	/** 재발급으로 교체할 새 토큰을 저장하고 원문을 돌려준다. 이어지는 토큰이므로 계보와 발급처는 이전 토큰과 같다. */

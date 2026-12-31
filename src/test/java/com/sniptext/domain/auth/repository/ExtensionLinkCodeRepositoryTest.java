@@ -4,12 +4,13 @@ import static com.sniptext.fixture.RefreshTokenFixture.hash;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.time.LocalDateTime;
+
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataIntegrityViolationException;
-import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.sniptext.domain.auth.entity.ExtensionLinkCode;
@@ -65,15 +66,27 @@ class ExtensionLinkCodeRepositoryTest extends IntegrationTestSupport {
 	}
 
 	@Test
+	@DisplayName("사용 처리는 만료 1마이크로초 전까지 한 번만 되고, 처음 사용 시각이 유지된다")
+	void useIfAvailable() {
+		Long id = extensionLinkCodeRepository.save(ExtensionLinkCodeFixture.linkCode(userId, hash(1))).getId();
+		LocalDateTime lastMoment = ExtensionLinkCodeFixture.EXPIRES_AT.minusNanos(1_000);
+
+		assertThat(extensionLinkCodeRepository.useIfAvailable(id, ExtensionLinkCodeFixture.EXPIRES_AT)).isZero();
+		assertThat(extensionLinkCodeRepository.useIfAvailable(id, lastMoment.minusSeconds(1))).isEqualTo(1);
+		assertThat(extensionLinkCodeRepository.useIfAvailable(id, lastMoment)).isZero();
+
+		assertThat(extensionLinkCodeRepository.findById(id).orElseThrow().getUsedAt())
+			.isEqualTo(lastMoment.minusSeconds(1));
+	}
+
+	@Test
 	@DisplayName("안 쓴 코드 삭제는 그 회원의 안 쓴 코드만 지우고, 이미 쓴 코드와 다른 회원의 코드는 남긴다")
 	void deleteUnusedByUserId() {
 		Long otherUserId = userRepository.save(UserFixture.user("other@gmail.com")).getId();
-		ExtensionLinkCode used = ExtensionLinkCodeFixture.linkCode(userId, hash(3));
-		// 코드를 쓰는 기능(24번)이 아직 없어 필드를 직접 넣는다. 그 기능이 생기면 바꾼다
-		ReflectionTestUtils.setField(used, "usedAt", ExtensionLinkCodeFixture.EXPIRES_AT.minusSeconds(30));
+		Long usedId = extensionLinkCodeRepository.save(ExtensionLinkCodeFixture.linkCode(userId, hash(3))).getId();
+		extensionLinkCodeRepository.useIfAvailable(usedId, ExtensionLinkCodeFixture.EXPIRES_AT.minusSeconds(30));
 		extensionLinkCodeRepository.save(ExtensionLinkCodeFixture.linkCode(userId, hash(1)));
 		extensionLinkCodeRepository.save(ExtensionLinkCodeFixture.linkCode(userId, hash(2)));
-		extensionLinkCodeRepository.save(used);
 		extensionLinkCodeRepository.save(ExtensionLinkCodeFixture.linkCode(otherUserId, hash(4)));
 
 		int deleted = extensionLinkCodeRepository.deleteUnusedByUserId(userId);
