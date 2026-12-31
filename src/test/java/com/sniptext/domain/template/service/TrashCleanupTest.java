@@ -1,6 +1,7 @@
 package com.sniptext.domain.template.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.BDDMockito.willThrow;
 
 import java.time.LocalDateTime;
 
@@ -10,10 +11,14 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Import;
+import org.springframework.dao.CannotAcquireLockException;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+import org.springframework.test.util.AopTestUtils;
 
 import com.sniptext.domain.template.repository.TemplateRepository;
 import com.sniptext.domain.user.repository.UserRepository;
+import com.sniptext.domain.user.service.UserCommandService;
 import com.sniptext.fixture.TemplateFixture;
 import com.sniptext.fixture.UserFixture;
 import com.sniptext.support.IntegrationTestSupport;
@@ -44,6 +49,10 @@ class TrashCleanupTest extends IntegrationTestSupport {
 
 	@Autowired
 	private MutableClock clock;
+
+	/** 한 회원의 잠금만 실패시키는 데 쓴다. 나머지는 실제 동작이다 */
+	@MockitoSpyBean
+	private UserCommandService userCommandService;
 
 	private Long userId;
 
@@ -112,6 +121,22 @@ class TrashCleanupTest extends IntegrationTestSupport {
 
 		assertThat(trashCommandService.purgeExpired()).isEqualTo(2);
 		assertThat(templateRepository.existsById(withdrawns)).isFalse();
+		assertThat(templateRepository.existsById(laters)).isFalse();
+	}
+
+	/** 멈추면 ID가 뒤인 회원이 모두 다음 날로 밀린다. 실패한 회원은 다음 날 다시 시도한다 */
+	@Test
+	@DisplayName("한 회원에서 실패하면 그 회원 것은 남기고 뒤에 있는 회원 것은 이어서 지운다")
+	void continuesAfterFailure() {
+		Long laterUserId = userRepository.save(UserFixture.user("trash-cleanup-later@sniptext.com")).getId();
+		Long failed = saveTrashed(userId, "/견적", CUTOFF.minusDays(1));
+		Long laters = saveTrashed(laterUserId, "/견적", CUTOFF.minusDays(1));
+		// 프록시로 걸면 스텁을 거는 호출이 트랜잭션 검사(MANDATORY)에 먼저 걸린다
+		UserCommandService spy = AopTestUtils.getUltimateTargetObject(userCommandService);
+		willThrow(new CannotAcquireLockException("lock wait timeout")).given(spy).lockUser(userId);
+
+		assertThat(trashCommandService.purgeExpired()).isEqualTo(1);
+		assertThat(templateRepository.existsById(failed)).isTrue();
 		assertThat(templateRepository.existsById(laters)).isFalse();
 	}
 

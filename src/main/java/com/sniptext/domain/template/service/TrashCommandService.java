@@ -4,6 +4,7 @@ import java.time.Clock;
 import java.time.LocalDateTime;
 import java.util.Objects;
 
+import org.springframework.dao.PessimisticLockingFailureException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -23,7 +24,9 @@ import com.sniptext.domain.user.service.UserCommandService;
 import com.sniptext.global.exception.BusinessException;
 
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class TrashCommandService {
@@ -97,12 +100,18 @@ public class TrashCommandService {
 	 * 그래서 대상 회원을 먼저 찾고, 회원마다 따로 트랜잭션을 열어 비우기와 같은 순서(회원 행 → 템플릿 행)로 잠근 뒤 지운다.
 	 * 같은 회원의 복구·영구 삭제·비우기와 줄을 서므로, 겹친 복구는 먼저 잠근 쪽에 따라 성공하거나 TRASH404_1이 되고 500이 나지 않는다.
 	 * 한 번에 잡는 잠금도 회원 한 명의 휴지통으로 줄어든다. 기준 시각은 시작할 때 한 번 정하고, 도는 동안 30일이 된 템플릿은 다음 날 지운다.
+	 * 한 회원에서 잠금을 얻지 못하면(대기 시간 초과·교착) 그 회원만 건너뛰고 다음 날 다시 지운다. 멈추면 ID가 뒤인 회원이 모두 밀린다.
+	 * 그 밖의 예외(DB 장애 등)는 회원마다 되풀이될 뿐이라 그대로 올려 배치를 멈춘다.
 	 */
 	public int purgeExpired() {
 		LocalDateTime cutoff = TrashRetention.purgeCutoff(LocalDateTime.now(clock));
 		int total = 0;
 		for (Long userId : templateRepository.findUserIdsHavingTrashedUntil(cutoff)) {
-			total += purgeExpiredOf(userId, cutoff);
+			try {
+				total += purgeExpiredOf(userId, cutoff);
+			} catch (PessimisticLockingFailureException e) {
+				log.warn("휴지통 정리 중 잠금 실패, 다음 회원으로 넘어감: userId={}", userId, e);
+			}
 		}
 		return total;
 	}
