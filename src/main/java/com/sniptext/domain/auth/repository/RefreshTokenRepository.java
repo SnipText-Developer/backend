@@ -15,6 +15,9 @@ public interface RefreshTokenRepository extends JpaRepository<RefreshToken, Long
 
 	Optional<RefreshToken> findByTokenHash(String tokenHash);
 
+	/** 계보에 폐기도 만료도 안 된 토큰이 있는지. 만료 시각과 같으면 만료다 (RefreshToken.isExpired와 같은 기준). */
+	boolean existsByFamilyIdAndRevokedAtIsNullAndExpiresAtAfter(String familyId, LocalDateTime now);
+
 	/**
 	 * 아직 폐기되지 않은 토큰만 폐기한다. 바뀐 행 수가 1이면 이 요청이 교체를 맡고, 0이면 이미 쓴 토큰이다.
 	 * 같은 토큰으로 동시에 와도 UPDATE는 최신 커밋 값을 보므로 한 요청만 1을 받는다.

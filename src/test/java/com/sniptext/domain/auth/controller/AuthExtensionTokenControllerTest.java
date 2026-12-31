@@ -265,6 +265,21 @@ class AuthExtensionTokenControllerTest extends IntegrationTestSupport {
 	}
 
 	@Test
+	@DisplayName("옛 웹 로그인의 토큰이 모두 만료됐으면 그 토큰으로 재발급을 불러도, 다시 로그인해 연결한 확장은 끊기지 않는다")
+	void expiredFamilyKeepsExtension() throws Exception {
+		reissue(webToken).andExpect(status().isOk());
+		clock.setTo(FIXED.plusDays(14));
+		String newWebToken = transactionTemplate.execute(status -> refreshTokenIssuer.issueForNewLogin(user.getId()));
+		String newCode = authCommandService.issueExtensionLinkCode(
+			new AuthExtensionLinkCodeIssueCommand(user.getId(), newWebToken)).linkCode();
+		String extensionToken = JsonPath.read(body(request(newCode)), "$.result.refreshToken");
+
+		reissue(webToken).andExpect(status().isUnauthorized());
+
+		assertThat(findToken(extensionToken).isRevoked()).isFalse();
+	}
+
+	@Test
 	@DisplayName("같은 코드로 동시에 두 번 오면 하나만 200이고 확장 토큰도 하나만 생긴다")
 	void concurrentExchange() throws Exception {
 		Callable<Integer> exchange = () -> request(linkCode).andReturn().getResponse().getStatus();

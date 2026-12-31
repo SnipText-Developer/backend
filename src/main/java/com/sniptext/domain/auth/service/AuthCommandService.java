@@ -163,10 +163,13 @@ public class AuthCommandService {
 				return Optional.<AuthReissueResult>empty();
 			}
 			if (current.isRevoked() || refreshTokenRepository.revokeIfActive(current.getId(), now) == 0) {
-				int revoked = refreshTokenRepository.revokeFamily(token.getFamilyId(), now);
+				// 계보를 폐기하면 알 수 없으므로 먼저 확인한다. 폐기된 행 수에는 만료된 토큰도 섞여 있어 쓰지 않는다
+				boolean familyAlive = refreshTokenRepository.existsByFamilyIdAndRevokedAtIsNullAndExpiresAtAfter(
+					token.getFamilyId(), now);
+				refreshTokenRepository.revokeFamily(token.getFamilyId(), now);
 				// 훔친 웹 토큰으로 확장 토큰까지 받아 뒀을 수 있어 확장 연결도 끊는다. 계보에 살아 있는 토큰이 없었으면
-				// 로그아웃 뒤 남은 옛 쿠키일 수 있으므로, 그 쿠키 하나로 멀쩡한 확장이 끊기지 않게 그대로 둔다
-				if (revoked > 0 && token.getClientType() == ClientType.WEB) {
+				// 로그아웃·만료 뒤 남은 옛 토큰일 수 있으므로, 그 토큰 하나로 멀쩡한 확장이 끊기지 않게 그대로 둔다
+				if (familyAlive && token.getClientType() == ClientType.WEB) {
 					refreshTokenRepository.revokeAllByUserIdAndClientType(token.getUserId(), ClientType.EXTENSION, now);
 					extensionLinkCodeRepository.deleteUnusedByUserId(token.getUserId());
 				}
