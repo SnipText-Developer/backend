@@ -3,6 +3,9 @@ package com.sniptext.domain.auth.controller;
 import org.springframework.http.ResponseEntity;
 
 import com.sniptext.domain.auth.controller.dto.AuthExtensionLinkCodeResponse;
+import com.sniptext.domain.auth.controller.dto.AuthExtensionLogoutRequest;
+import com.sniptext.domain.auth.controller.dto.AuthExtensionReissueRequest;
+import com.sniptext.domain.auth.controller.dto.AuthExtensionReissueResponse;
 import com.sniptext.domain.auth.controller.dto.AuthExtensionTokenRequest;
 import com.sniptext.domain.auth.controller.dto.AuthExtensionTokenResponse;
 import com.sniptext.domain.auth.controller.dto.AuthLoginRequest;
@@ -21,8 +24,8 @@ import jakarta.servlet.http.HttpServletResponse;
 
 /**
  * 인증 API의 스웨거 설명. 매핑·검증은 {@link AuthController}에 있다.
- * 자세한 규칙은 docs/s1-api-spec.md 1~4번, docs/s2-api-spec.md 23·24번이 기준이다.
- * 1~4번과 24번은 접근 토큰 없이 호출하므로 빈 @SecurityRequirements로 전역 Bearer 요구(자물쇠)를 지운다. 23번은 로그인이 필요해 그대로 둔다.
+ * 자세한 규칙은 docs/s1-api-spec.md 1~4번, docs/s2-api-spec.md 23~26번이 기준이다.
+ * 1~4번과 24~26번은 접근 토큰 없이 호출하므로 빈 @SecurityRequirements로 전역 Bearer 요구(자물쇠)를 지운다. 23번은 로그인이 필요해 그대로 둔다.
  */
 @Tag(name = "인증", description = "구글 로그인·약관 동의 후 가입·접근 토큰 재발급·로그아웃·확장 연결")
 public interface AuthControllerDocs {
@@ -72,5 +75,18 @@ public interface AuthControllerDocs {
 			+ "코드는 한 번만 쓸 수 있어, AUTH401_6이면 같은 코드로 다시 부르지 말고 웹에서 새 코드를 받습니다.")
 	@SecurityRequirements
 	ResponseEntity<ApiResponse<AuthExtensionTokenResponse>> issueExtensionToken(AuthExtensionTokenRequest request);
+
+	@Operation(summary = "확장 접근 토큰 재발급",
+		description = "크롬 확장의 백그라운드 한 곳에서 한 번에 하나만 부릅니다. 접근 토큰 만료 1분 전이나 COMMON401_1을 받았을 때 호출합니다. "
+			+ "재발급 토큰도 새것으로 바뀌므로 받으면 바로 저장하고 이전 것은 버립니다. 쿠키 없이 호출합니다 (credentials: 'omit'). "
+			+ "AUTH401_5나 USER404_1이면 저장된 토큰을 지우고 다시 로그인합니다.")
+	@SecurityRequirements
+	ResponseEntity<ApiResponse<AuthExtensionReissueResponse>> reissueExtension(AuthExtensionReissueRequest request);
+
+	@Operation(summary = "확장 로그아웃",
+		description = "이 확장의 재발급 토큰만 폐기합니다. 웹과 다른 기기의 확장은 로그인된 채로 남습니다. "
+			+ "토큰이 비어 있거나 이미 만료·폐기됐어도 성공입니다. 쿠키 없이 호출합니다 (credentials: 'omit').")
+	@SecurityRequirements
+	ResponseEntity<ApiResponse<Void>> logoutExtension(AuthExtensionLogoutRequest request);
 
 }

@@ -15,6 +15,8 @@ public enum AuthSuccessCode implements ResultCode {
 	LOGGED_IN(HttpStatus.OK, "AUTH200_2", "로그인에 성공했습니다."),
 	TOKEN_REISSUED(HttpStatus.OK, "AUTH200_3", "토큰이 재발급되었습니다."),
 	EXTENSION_LINKED(HttpStatus.OK, "AUTH200_4", "확장 프로그램에 로그인되었습니다."),
+	EXTENSION_TOKEN_REISSUED(HttpStatus.OK, "AUTH200_5", "토큰이 재발급되었습니다."),
+	EXTENSION_LOGGED_OUT(HttpStatus.OK, "AUTH200_6", "로그아웃되었습니다."),
 	SIGNED_UP(HttpStatus.CREATED, "AUTH201_1", "회원가입이 완료되었습니다."),
 	EXTENSION_LINK_CODE_ISSUED(HttpStatus.CREATED, "AUTH201_2", "확장 연결 코드가 발급되었습니다.");
 

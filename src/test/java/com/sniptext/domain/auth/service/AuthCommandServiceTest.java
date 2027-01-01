@@ -111,7 +111,7 @@ class AuthCommandServiceTest {
 	void locksUserFirst() {
 		given(refreshTokenRepository.revokeIfActive(TOKEN_ID, NOW)).willReturn(1);
 
-		authCommandService.reissue(new AuthReissueCommand(RAW_TOKEN));
+		authCommandService.reissue(new AuthReissueCommand(RAW_TOKEN, ClientType.WEB));
 
 		InOrder inOrder = inOrder(userCommandService, refreshTokenRepository, refreshTokenIssuer);
 		inOrder.verify(userCommandService).lockUser(USER_ID);
@@ -124,7 +124,7 @@ class AuthCommandServiceTest {
 	void deletedUser() {
 		willThrow(new BusinessException(UserErrorCode.USER_NOT_FOUND)).given(userCommandService).lockUser(USER_ID);
 
-		assertThatThrownBy(() -> authCommandService.reissue(new AuthReissueCommand(RAW_TOKEN)))
+		assertThatThrownBy(() -> authCommandService.reissue(new AuthReissueCommand(RAW_TOKEN, ClientType.WEB)))
 			.isInstanceOf(BusinessException.class)
 			.extracting("resultCode")
 			.isEqualTo(UserErrorCode.USER_NOT_FOUND);
@@ -173,7 +173,7 @@ class AuthCommandServiceTest {
 			return null;
 		}).given(userCommandService).lockUser(USER_ID);
 
-		assertThatThrownBy(() -> authCommandService.reissue(new AuthReissueCommand(RAW_TOKEN)))
+		assertThatThrownBy(() -> authCommandService.reissue(new AuthReissueCommand(RAW_TOKEN, ClientType.WEB)))
 			.isInstanceOf(BusinessException.class)
 			.extracting("resultCode")
 			.isEqualTo(AuthErrorCode.REFRESH_TOKEN_INVALID);
@@ -194,7 +194,7 @@ class AuthCommandServiceTest {
 			return null;
 		}).given(userCommandService).lockUser(USER_ID);
 
-		assertThatThrownBy(() -> authCommandService.reissue(new AuthReissueCommand(RAW_TOKEN)))
+		assertThatThrownBy(() -> authCommandService.reissue(new AuthReissueCommand(RAW_TOKEN, ClientType.WEB)))
 			.isInstanceOf(BusinessException.class)
 			.extracting("resultCode")
 			.isEqualTo(AuthErrorCode.REFRESH_TOKEN_INVALID);
