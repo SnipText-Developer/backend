@@ -60,6 +60,8 @@ public class SecurityConfig {
 				auth
 					.requestMatchers("/actuator/health", "/actuator/health/**").permitAll()
 					.requestMatchers(HttpMethod.GET, "/api/v1/gallery/**").permitAll()
+					// 먼저 맞는 규칙이 적용되므로 아래 인증 API 전체 허용보다 위에 둔다 (확장 연결 코드 발급은 로그인 필요)
+					.requestMatchers(HttpMethod.POST, "/api/v1/auth/extension/link-codes").authenticated()
 					.requestMatchers("/api/v1/auth/**").permitAll()
 					.anyRequest().authenticated();
 			});

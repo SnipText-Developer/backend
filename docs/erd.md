@@ -168,9 +168,9 @@ erDiagram
 - 인덱스 `idx_refresh_expires` (expires_at): 04:00 정리 배치가 만료된 토큰만 골라 지움
 - 외래키 `user_id` → `users.id` (삭제 시 CASCADE)
 - 정리 배치는 만료 시각이 지난 토큰만 지운다. 폐기됐지만 만료 전인 토큰은 재사용 감지(계보 폐기)에 쓰므로 남긴다
-- 확장 토큰(S2): 연결 코드 교환(24번)마다 새 계보로 저장. 웹 세션과 계보가 달라 서로 영향이 없음
+- 확장 토큰(S2): 연결 코드 교환(24번)마다 새 계보로 저장. 웹 세션과 계보가 달라 재발급이 서로 영향을 주지 않음. 단, 웹 토큰의 재사용(탈취 의심)이 감지되면 그 회원의 확장 토큰도 폐기
 - 폐기 범위: 웹 로그아웃(4번)은 그 회원의 웹·확장 토큰 전체, 확장 로그아웃(26번)은 그 확장의 계보만
-- 확장 재발급(25번)은 EXTENSION 토큰만 받음 (S2 명세). 웹 재발급(3번)은 지금 토큰 종류를 보지 않고 같은 종류로 재발급하므로, 25번을 만들 때 3번도 WEB만 받도록 맞춤
+- 웹 재발급·로그아웃(3·4번)은 WEB 토큰만, 확장 재발급·로그아웃(25·26번)은 EXTENSION 토큰만 받음
 
 ### 3-4. `gallery_templates` — 갤러리 템플릿
 
@@ -266,6 +266,7 @@ erDiagram
 - 외래키 `user_id` → `users.id` (삭제 시 CASCADE)
 - 사용 처리는 `used_at IS NULL AND expires_at > 지금` 조건부 수정으로 한다. 같은 코드로 동시에 두 번 와도 하나만 성공
 - 같은 회원이 여러 번 발급해도 이전 코드를 지우지 않음 (각자 1분 뒤 만료)
+- 웹 로그아웃(4번) 때 그 회원의 안 쓴 코드(`used_at IS NULL`)를 삭제. 교환(24번)도 회원 행을 먼저 잠가 로그아웃과 순서를 정함
 - 만료된 코드는 매일 04:00 배치로 삭제 (UT 뒤 추가. 1분 뒤에는 쓸 수 없으므로 남아 있어도 동작에 문제 없음)
 
 ## 4. 설계 메모
@@ -350,7 +351,7 @@ ALTER TABLE social_accounts
 새 테이블 하나만 추가합니다. 기존 테이블은 바뀌지 않습니다.
 
 ```sql
--- V{yyyyMMddHHmm}__create_extension_link_codes.sql
+-- V202612261400__create_extension_link_codes.sql
 CREATE TABLE extension_link_codes (
     id                           BIGINT NOT NULL AUTO_INCREMENT COMMENT 'ID',
     user_id                      BIGINT NOT NULL COMMENT '회원 ID',

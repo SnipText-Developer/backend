@@ -56,3 +56,5 @@ override.tf.json
 *_override.tf.json
 *.tfplan
 tfplan
+# 팀원 RDS 터널 공개키 목록 (#144)
+team_keys.pub

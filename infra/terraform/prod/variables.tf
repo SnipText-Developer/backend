@@ -45,6 +45,12 @@ variable "availability_zones" {
   }
 }
 
+variable "db_tunnel_enabled" {
+  description = "팀원 RDS 터널용 22번을 연다 (모든 IP, 등록된 키만). SSH 취약점이 나오거나 쓰지 않으면 false로 닫는다 (#144)"
+  type        = bool
+  default     = true
+}
+
 variable "deploy_file_retention_days" {
   description = "배포 버킷의 커밋별 배포 파일 보존 기간(일). 되돌리기는 이 기간 안의 커밋으로만 된다"
   type        = number
@@ -128,6 +134,9 @@ variable "google_redirect_uris" {
   default = [
     "https://sniptext.kr/auth/google/callback",
     "http://localhost:3000/auth/google/callback",
+    # 대시보드가 /dashboard 아래로 옮겨 간 뒤의 주소 (#138). 옮긴 뒤 위 두 개는 뺀다
+    "https://sniptext.kr/dashboard/auth/google/callback",
+    "http://localhost:3000/dashboard/auth/google/callback",
   ]
 }
 
@@ -165,6 +174,17 @@ variable "ai_model" {
   description = "AI 톤 교정에 쓸 Anthropic 모델 ID"
   type        = string
   default     = "claude-haiku-5-5"
+}
+
+variable "metrics_export_url" {
+  description = "지표를 보낼 Grafana Cloud OTLP 주소 (/v1/metrics까지). 비우면 지표를 보내지 않는다. 넣고 apply한 뒤 METRICS_EXPORT_AUTH 값을 바로 입력해야 다음 배포가 멈추지 않는다 (#149)"
+  type        = string
+  default     = "https://otlp-gateway-prod-ap-northeast-1.aws-ap-northeast-2-0.grafana.net/otlp/v1/metrics"
+
+  validation {
+    condition     = var.metrics_export_url == "" || can(regex("^https://[A-Za-z0-9.-]+/.*v1/metrics$", var.metrics_export_url))
+    error_message = "metrics_export_url은 비우거나 https://...../v1/metrics 형식이어야 합니다."
+  }
 }
 
 # ---------- GitHub 배포 역할 (#93) ----------
@@ -206,4 +226,17 @@ variable "dashboard_github_repository_id" {
   description = "대시보드 GitHub 저장소 숫자 ID. 저장소를 지우고 같은 이름으로 다시 만들면 바뀐다"
   type        = number
   default     = 1438261282
+}
+
+# ---------- 랜딩 배포 역할 (#138) ----------
+variable "landing_github_repository" {
+  description = "랜딩 배포 역할을 위임받을 GitHub 저장소 (소유자/이름, 대소문자 그대로)"
+  type        = string
+  default     = "SnipText-Developer/snip-text-landing-page"
+}
+
+variable "landing_github_repository_id" {
+  description = "랜딩 GitHub 저장소 숫자 ID. 저장소를 지우고 같은 이름으로 다시 만들면 바뀐다"
+  type        = number
+  default     = 1438022990
 }

@@ -17,7 +17,7 @@ import com.jayway.jsonpath.DocumentContext;
 import com.jayway.jsonpath.JsonPath;
 import com.sniptext.support.IntegrationTestSupport;
 
-/** 명세 1~4번의 스웨거 문서(/v3/api-docs). Docs 인터페이스의 설명이 실제 문서에 들어가는지 확인한다. */
+/** 명세 1~4번과 S2 23~26번의 스웨거 문서(/v3/api-docs). Docs 인터페이스의 설명이 실제 문서에 들어가는지 확인한다. */
 class AuthApiDocsTest extends IntegrationTestSupport {
 
 	private static final String AUTH_TAG = "인증";
@@ -27,9 +27,12 @@ class AuthApiDocsTest extends IntegrationTestSupport {
 		"1, /api/v1/auth/login",
 		"2, /api/v1/auth/signup",
 		"3, /api/v1/auth/reissue",
-		"4, /api/v1/auth/logout"
+		"4, /api/v1/auth/logout",
+		"24, /api/v1/auth/extension/token",
+		"25, /api/v1/auth/extension/reissue",
+		"26, /api/v1/auth/extension/logout"
 	})
-	@DisplayName("1~4번은 인증 태그에 summary가 있고, 접근 토큰 없이 부르므로 전역 Bearer 요구를 지워 자물쇠 없이 표시된다")
+	@DisplayName("1~4·24~26번은 인증 태그에 summary가 있고, 접근 토큰 없이 부르므로 전역 Bearer 요구를 지워 자물쇠 없이 표시된다")
 	void operationHasTagSummaryAndNoSecurity(int number, String path) throws Exception {
 		Map<String, Object> operation = apiDocs().read("$.paths['" + path + "'].post");
 
@@ -60,12 +63,26 @@ class AuthApiDocsTest extends IntegrationTestSupport {
 			.allSatisfy(ref -> assertThat(ref).endsWith("ApiResponseAuthSignUpResponse"));
 	}
 
+	@Test
+	@DisplayName("23번 연결 코드 발급은 로그인이 필요해 자물쇠가 남고, 201로 표시된다")
+	void extensionLinkCodeRequiresLogin() throws Exception {
+		Map<String, Object> operation = apiDocs().read("$.paths['/api/v1/auth/extension/link-codes'].post");
+
+		assertThat((List<String>)operation.get("tags")).containsExactly(AUTH_TAG);
+		assertThat((String)operation.get("summary")).isNotBlank();
+		assertThat(operation).doesNotContainKey("security");
+		assertThat((Map<String, Object>)operation.get("responses")).containsOnlyKeys("201");
+	}
+
 	@ParameterizedTest(name = "{0}")
 	@CsvSource({
 		"AuthLoginRequest, code|codeVerifier|redirectUri|provider",
-		"AuthSignUpRequest, signupToken|termsAgreed"
+		"AuthSignUpRequest, signupToken|termsAgreed",
+		"AuthExtensionTokenRequest, linkCode",
+		"AuthExtensionReissueRequest, refreshToken",
+		"AuthExtensionLogoutRequest, refreshToken"
 	})
-	@DisplayName("1·2번 요청 본문 필드는 모두 필수이고 설명이 있다")
+	@DisplayName("1·2·24~26번 요청 본문 필드는 모두 필수이고 설명이 있다")
 	void requestFieldsHaveDescriptions(String schema, String fields) throws Exception {
 		DocumentContext docs = apiDocs();
 		Map<String, Map<String, Object>> properties = docs.read("$.components.schemas." + schema + ".properties");
@@ -79,8 +96,8 @@ class AuthApiDocsTest extends IntegrationTestSupport {
 	}
 
 	@ParameterizedTest(name = "{0}")
-	@CsvSource({"/api/v1/auth/reissue", "/api/v1/auth/logout"})
-	@DisplayName("3·4번은 재발급 토큰을 설명이 있는 쿠키 파라미터로만 받고 서블릿 응답 객체는 노출하지 않는다")
+	@CsvSource({"/api/v1/auth/reissue", "/api/v1/auth/logout", "/api/v1/auth/extension/link-codes"})
+	@DisplayName("3·4·23번은 재발급 토큰을 설명이 있는 쿠키 파라미터로만 받고 회원 번호와 서블릿 응답 객체는 노출하지 않는다")
 	void cookieParameterOnly(String path) throws Exception {
 		List<Map<String, Object>> parameters = apiDocs().read("$.paths['" + path + "'].post.parameters");
 

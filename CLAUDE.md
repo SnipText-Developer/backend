@@ -33,7 +33,7 @@ docker compose up -d                                   # 로컬 MySQL
 구현 전에 해당 부분을 먼저 읽는다. 문서와 코드가 다르면 임의로 고르지 말고 물어본다.
 
 - `docs/s1-api-spec.md`: S1(대시보드) API 명세 v0.8. 경로, 요청·응답 필드, 결과 코드와 에러 문구가 전부 여기 있다. 공통 규칙(응답 형식, 결과 코드, 시간, 입력 검증, 캐시)도 이 문서 앞부분에 있다.
-- `docs/s2-api-spec.md`: S2(크롬 확장) API 명세 v0.2. 23~27번(확장 연결 코드 로그인·재발급·로그아웃, 템플릿 동기화)과 확장 공통 규칙. S1 공통 규칙에 더하는 내용만 있다.
+- `docs/s2-api-spec.md`: S2(크롬 확장) API 명세 v0.3. 23~27번(확장 연결 코드 로그인·재발급·로그아웃, 템플릿 동기화)과 확장 공통 규칙. S1 공통 규칙에 더하는 내용만 있다.
 - 이후 스프린트 명세도 `docs/s{번호}-api-spec.md`로 추가된다. 작업 중인 API가 어느 문서에 있는지 먼저 확인한다.
 - `docs/erd.md`: ERD v0.9와 DDL. 컬럼 의미, 인덱스, 설계 메모
 - 구현 후에는 스웨거가 기준이다. 명세와 달라지는 변경은 PR 설명에 적는다.
@@ -43,7 +43,7 @@ docker compose up -d                                   # 로컬 MySQL
 ```
 com.sniptext
 ├── domain
-│   ├── auth         # 로그인·가입·재발급·로그아웃. SocialAccount, RefreshToken
+│   ├── auth         # 로그인·가입·재발급·로그아웃·확장 연결 코드. SocialAccount, RefreshToken, ExtensionLinkCode
 │   ├── user         # User, UserTermsAgreement. 내 정보·사용량, 가입 시 회원 생성
 │   ├── template     # 내 템플릿 + 휴지통 + 휴지통 정리 배치
 │   ├── gallery      # 갤러리 템플릿, 내 템플릿으로 저장

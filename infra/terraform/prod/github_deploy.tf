@@ -14,6 +14,9 @@ locals {
   github_owner          = split("/", var.github_repository)[0]
   github_repo_name      = split("/", var.github_repository)[1]
   github_deploy_subject = "repo:${local.github_owner}@${var.github_owner_id}/${local.github_repo_name}@${var.github_repository_id}:environment:${var.github_environment}"
+
+  # 배포 워크플로가 만드는 스냅샷 이름의 앞부분. deploy.yml의 SNAPSHOT_PREFIX와 같아야 한다
+  deploy_snapshot_arn = "arn:aws:rds:${var.region}:${local.account_id}:snapshot:${local.name}-deploy-*"
 }
 
 # 이 저장소의 prod 환경에서 도는 작업만 위임받는다.
@@ -84,6 +87,34 @@ data "aws_iam_policy_document" "github_deploy" {
     sid       = "ReadCommandResults"
     actions   = ["ssm:ListCommands", "ssm:ListCommandInvocations", "ssm:GetCommandInvocation"]
     resources = ["*"]
+  }
+
+  # 배포 전 DB 스냅샷 (#95). 만들기는 DB와 스냅샷 양쪽에 권한이 있어야 한다.
+  # AddTagsToResource: DB의 태그를 스냅샷에 복사하는 설정(copy_tags_to_snapshot)이라 만들 때 함께 필요할 수 있다
+  statement {
+    sid     = "CreateDeploySnapshot"
+    actions = ["rds:CreateDBSnapshot"]
+    resources = [
+      aws_db_instance.main.arn,
+      local.deploy_snapshot_arn,
+    ]
+  }
+
+  # 삭제는 오래된 배포 스냅샷 정리용. 이름이 배포 스냅샷인 것만이라 자동 백업·최종 스냅샷은 지울 수 없다
+  statement {
+    sid       = "ManageDeploySnapshots"
+    actions   = ["rds:AddTagsToResource", "rds:DeleteDBSnapshot"]
+    resources = [local.deploy_snapshot_arn]
+  }
+
+  # 완료 대기와 목록 조회 (읽기 전용)
+  statement {
+    sid     = "ReadSnapshots"
+    actions = ["rds:DescribeDBSnapshots"]
+    resources = [
+      aws_db_instance.main.arn,
+      "arn:aws:rds:${var.region}:${local.account_id}:snapshot:*",
+    ]
   }
 }
 

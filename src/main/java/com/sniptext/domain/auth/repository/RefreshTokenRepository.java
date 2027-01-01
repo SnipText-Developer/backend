@@ -8,11 +8,15 @@ import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import com.sniptext.domain.auth.entity.ClientType;
 import com.sniptext.domain.auth.entity.RefreshToken;
 
 public interface RefreshTokenRepository extends JpaRepository<RefreshToken, Long> {
 
 	Optional<RefreshToken> findByTokenHash(String tokenHash);
+
+	/** 계보에 폐기도 만료도 안 된 토큰이 있는지. 만료 시각과 같으면 만료다 (RefreshToken.isExpired와 같은 기준). */
+	boolean existsByFamilyIdAndRevokedAtIsNullAndExpiresAtAfter(String familyId, LocalDateTime now);
 
 	/**
 	 * 아직 폐기되지 않은 토큰만 폐기한다. 바뀐 행 수가 1이면 이 요청이 교체를 맡고, 0이면 이미 쓴 토큰이다.
@@ -45,5 +49,12 @@ public interface RefreshTokenRepository extends JpaRepository<RefreshToken, Long
 	@Modifying(flushAutomatically = true, clearAutomatically = true)
 	@Query("update RefreshToken t set t.revokedAt = :now where t.userId = :userId and t.revokedAt is null")
 	int revokeAllByUserId(@Param("userId") Long userId, @Param("now") LocalDateTime now);
+
+	/** 회원의 재발급 토큰 중 한 발급처의 것만 모두 폐기한다 (웹 토큰 탈취가 의심될 때 확장 토큰 폐기). */
+	@Modifying(flushAutomatically = true, clearAutomatically = true)
+	@Query("update RefreshToken t set t.revokedAt = :now "
+		+ "where t.userId = :userId and t.clientType = :clientType and t.revokedAt is null")
+	int revokeAllByUserIdAndClientType(@Param("userId") Long userId, @Param("clientType") ClientType clientType,
+		@Param("now") LocalDateTime now);
 
 }
