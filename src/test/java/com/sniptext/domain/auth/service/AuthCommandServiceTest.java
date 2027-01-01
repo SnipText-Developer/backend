@@ -26,6 +26,7 @@ import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.Spy;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.dao.CannotAcquireLockException;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.transaction.TransactionStatus;
 import org.springframework.transaction.support.TransactionCallback;
@@ -86,6 +87,9 @@ class AuthCommandServiceTest {
 
 	@Mock
 	private TransactionTemplate transactionTemplate;
+
+	@Mock
+	private AuthFailureMetrics failureMetrics;
 
 	@InjectMocks
 	private AuthCommandService authCommandService;
@@ -200,6 +204,20 @@ class AuthCommandServiceTest {
 			.isEqualTo(AuthErrorCode.REFRESH_TOKEN_INVALID);
 		then(refreshTokenRepository).should().revokeFamily(RefreshTokenFixture.FAMILY_ID, RefreshTokenFixture.EXPIRES_AT);
 		then(refreshTokenIssuer).should(never()).issueForReissue(any(), any(), any());
+	}
+
+	@Test
+	@DisplayName("재발급 실패는 커밋된 뒤에 센다. 커밋에 실패해 500이 되는 요청은 세지 않는다")
+	void doesNotCountWhenCommitFails() {
+		given(refreshTokenRepository.revokeIfActive(TOKEN_ID, NOW)).willReturn(0);
+		willAnswer(invocation -> {
+			invocation.<TransactionCallback<?>>getArgument(0).doInTransaction(null);
+			throw new CannotAcquireLockException("deadlock");
+		}).given(transactionTemplate).execute(any());
+
+		assertThatThrownBy(() -> authCommandService.reissue(new AuthReissueCommand(RAW_TOKEN, ClientType.WEB)))
+			.isInstanceOf(CannotAcquireLockException.class);
+		then(failureMetrics).shouldHaveNoInteractions();
 	}
 
 }

@@ -13,6 +13,7 @@ import org.hibernate.exception.ConstraintViolationException.ConstraintKind;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.PessimisticLockingFailureException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionCallback;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import com.sniptext.domain.auth.entity.ClientType;
@@ -24,6 +25,7 @@ import com.sniptext.domain.auth.exception.AuthErrorCode;
 import com.sniptext.domain.auth.repository.ExtensionLinkCodeRepository;
 import com.sniptext.domain.auth.repository.RefreshTokenRepository;
 import com.sniptext.domain.auth.repository.SocialAccountRepository;
+import com.sniptext.domain.auth.service.AuthFailureMetrics.Failure;
 import com.sniptext.domain.auth.service.dto.command.AuthExtensionLinkCodeIssueCommand;
 import com.sniptext.domain.auth.service.dto.command.AuthExtensionTokenIssueCommand;
 import com.sniptext.domain.auth.service.dto.command.AuthLoginCommand;
@@ -89,6 +91,7 @@ public class AuthCommandService {
 	private final RefreshTokenIssuer refreshTokenIssuer;
 	private final JwtTokenProvider jwtTokenProvider;
 	private final TransactionTemplate transactionTemplate;
+	private final AuthFailureMetrics failureMetrics;
 
 	/**
 	 * 구글 인가 코드로 로그인한다. 사용자 실패는 AUTH401_3, 구글 장애는 AUTH502_1.
@@ -107,7 +110,7 @@ public class AuthCommandService {
 		}
 
 		Long userId = socialAccount.get().getUserId();
-		return transactionTemplate.execute(status -> {
+		return executeInTransaction(Failure.LOGIN_USER_NOT_FOUND, ClientType.WEB, status -> {
 			userCommandService.recordLogin(userId);
 			String refreshToken = refreshTokenIssuer.issueForNewLogin(userId);
 			return AuthLoginResult.loggedIn(jwtTokenProvider.issueAccessToken(userId), refreshToken, userId,
@@ -122,7 +125,7 @@ public class AuthCommandService {
 	 */
 	public AuthSignUpResult signUp(AuthSignUpCommand command) {
 		SignupTokenClaims claims = jwtTokenProvider.parseSignupToken(command.signupToken())
-			.orElseThrow(() -> new BusinessException(AuthErrorCode.SIGNUP_TOKEN_INVALID));
+			.orElseThrow(() -> failure(Failure.SIGNUP_TOKEN_INVALID, ClientType.WEB, AuthErrorCode.SIGNUP_TOKEN_INVALID));
 
 		try {
 			return transactionTemplate.execute(status -> {
@@ -136,7 +139,7 @@ public class AuthCommandService {
 		} catch (DataIntegrityViolationException e) {
 			// 위반 예외 메시지에는 겹친 이메일이 들어 있으므로 원인으로 붙이거나 로그에 남기지 않는다
 			if (isAlreadySignedUp(e)) {
-				throw new BusinessException(AuthErrorCode.ALREADY_SIGNED_UP);
+				throw failure(Failure.SIGNUP_ALREADY_SIGNED_UP, ClientType.WEB, AuthErrorCode.ALREADY_SIGNED_UP);
 			}
 			throw e;
 		}
@@ -148,14 +151,17 @@ public class AuthCommandService {
 	 * 그 토큰은 폐기하지 않는다.
 	 * 이미 폐기된 토큰이 다시 오거나 같은 토큰으로 동시에 오면 탈취로 보고 계보 전체를 폐기한 뒤 AUTH401_5.
 	 * 트랜잭션 안에서 예외를 던지면 계보 폐기까지 롤백되므로, 폐기를 커밋한 뒤 트랜잭션 바깥에서 던진다.
-	 * 재사용 감지는 응답이 다른 실패와 같은 AUTH401_5라 운영에서 구분할 수 있게 로그를 남긴다 (토큰 값은 넣지 않는다).
+	 * 실패 응답이 모두 AUTH401_5라, 운영에서 구분할 수 있게 이유별로 세고 재사용 감지는 로그도 남긴다 (토큰 값은 넣지 않는다).
+	 * 실패는 트랜잭션이 끝난 뒤에 센다. 안에서 세면 커밋에 실패해 500이 된 요청까지 세게 된다.
 	 * 탈퇴했거나 없는 회원이면 USER404_1이다 (로그인과 같은 코드).
 	 */
 	public AuthReissueResult reissue(AuthReissueCommand command) {
 		RefreshToken token = findToken(command.refreshToken())
 			.filter(found -> found.getClientType() == command.clientType())
-			.orElseThrow(() -> new BusinessException(AuthErrorCode.REFRESH_TOKEN_INVALID));
-		return transactionTemplate.execute(status -> {
+			.orElseThrow(() -> failure(
+				isBlank(command.refreshToken()) ? Failure.REISSUE_TOKEN_MISSING : Failure.REISSUE_TOKEN_INVALID,
+				command.clientType(), AuthErrorCode.REFRESH_TOKEN_INVALID));
+		ReissueOutcome outcome = executeInTransaction(Failure.REISSUE_USER_NOT_FOUND, command.clientType(), status -> {
 			// 회원 행을 먼저 잠가 같은 회원의 로그아웃과 순서를 정한다. 잠그지 않으면 로그아웃의 전체 폐기 뒤에
 			// 이 요청이 새 토큰을 저장해 로그아웃이 풀린다. 탈퇴한 회원도 여기서 USER404_1로 막는다
 			userCommandService.lockUser(token.getUserId());
@@ -164,7 +170,7 @@ public class AuthCommandService {
 			RefreshToken current = refreshTokenRepository.findById(token.getId()).orElse(null);
 			LocalDateTime now = LocalDateTime.now(clock);
 			if (current == null || (!current.isRevoked() && current.isExpired(now))) {
-				return Optional.<AuthReissueResult>empty();
+				return ReissueOutcome.failed(Failure.REISSUE_TOKEN_INVALID);
 			}
 			if (current.isRevoked() || refreshTokenRepository.revokeIfActive(current.getId(), now) == 0) {
 				// 계보를 폐기하면 알 수 없으므로 먼저 확인한다. 폐기된 행 수에는 만료된 토큰도 섞여 있어 쓰지 않는다
@@ -180,14 +186,19 @@ public class AuthCommandService {
 				// 탈취 말고도 로그아웃 뒤 남은 탭·확장의 요청이 같은 경로를 탄다
 				log.warn("폐기된 재발급 토큰으로 재발급 시도(재사용 또는 로그아웃 뒤 요청), 계보 폐기: userId={}, familyId={}",
 					token.getUserId(), token.getFamilyId());
-				return Optional.<AuthReissueResult>empty();
+				return ReissueOutcome.failed(
+					familyAlive ? Failure.REISSUE_TOKEN_REUSED : Failure.REISSUE_TOKEN_REVOKED);
 			}
 			String refreshToken = refreshTokenIssuer.issueForReissue(token.getUserId(), token.getClientType(),
 				token.getFamilyId());
-			return Optional.of(new AuthReissueResult(
+			return ReissueOutcome.reissued(new AuthReissueResult(
 				jwtTokenProvider.issueAccessToken(token.getUserId()), now.plus(ACCESS_TOKEN_TTL),
 				refreshToken, now.plus(RefreshTokenIssuer.TTL)));
-		}).orElseThrow(() -> new BusinessException(AuthErrorCode.REFRESH_TOKEN_INVALID));
+		});
+		if (outcome.failure() != null) {
+			throw failure(outcome.failure(), command.clientType(), AuthErrorCode.REFRESH_TOKEN_INVALID);
+		}
+		return outcome.result();
 	}
 
 	/**
@@ -248,14 +259,16 @@ public class AuthCommandService {
 	public AuthExtensionLinkCodeResult issueExtensionLinkCode(AuthExtensionLinkCodeIssueCommand command) {
 		RefreshToken token = findToken(command.refreshToken())
 			.filter(found -> found.getUserId().equals(command.userId()) && found.getClientType() == ClientType.WEB)
-			.orElseThrow(() -> new BusinessException(AuthErrorCode.REFRESH_TOKEN_INVALID));
-		return transactionTemplate.execute(status -> {
+			.orElseThrow(() -> failure(Failure.LINK_CODE_TOKEN_INVALID, ClientType.WEB,
+				AuthErrorCode.REFRESH_TOKEN_INVALID));
+		return executeInTransaction(Failure.LINK_CODE_USER_NOT_FOUND, ClientType.WEB, status -> {
 			// 회원 행을 먼저 잠가 같은 회원의 로그아웃과 순서를 정한다. 잠그지 않으면 확인과 저장 사이에 로그아웃이 끝나 코드가 남는다
 			userCommandService.lockUser(token.getUserId());
 			LocalDateTime now = LocalDateTime.now(clock);
 			refreshTokenRepository.findById(token.getId())
 				.filter(current -> !current.isRevoked() && !current.isExpired(now))
-				.orElseThrow(() -> new BusinessException(AuthErrorCode.REFRESH_TOKEN_INVALID));
+				.orElseThrow(() -> failure(Failure.LINK_CODE_TOKEN_INVALID, ClientType.WEB,
+					AuthErrorCode.REFRESH_TOKEN_INVALID));
 
 			String linkCode = EXTENSION_LINK_CODE_PREFIX + RefreshTokenIssuer.generate();
 			LocalDateTime expiresAt = now.plus(EXTENSION_LINK_CODE_TTL);
@@ -271,16 +284,18 @@ public class AuthCommandService {
 	 */
 	public AuthExtensionTokenResult issueExtensionToken(AuthExtensionTokenIssueCommand command) {
 		ExtensionLinkCode linkCode = extensionLinkCodeRepository.findByCodeHash(RefreshTokenIssuer.hash(command.linkCode()))
-			.orElseThrow(() -> new BusinessException(AuthErrorCode.EXTENSION_LINK_CODE_INVALID));
+			.orElseThrow(() -> failure(Failure.EXTENSION_TOKEN_CODE_INVALID, ClientType.EXTENSION,
+				AuthErrorCode.EXTENSION_LINK_CODE_INVALID));
 		Long userId = linkCode.getUserId();
-		return transactionTemplate.execute(status -> {
+		return executeInTransaction(Failure.EXTENSION_TOKEN_USER_NOT_FOUND, ClientType.EXTENSION, status -> {
 			// 회원 행을 먼저 잠가 같은 회원의 로그아웃과 순서를 정한다. 로그아웃이 먼저면 코드가 지워져 있어 아래에서 막히고,
 			// 이 요청이 먼저면 여기서 만든 토큰을 로그아웃이 폐기한다
 			userCommandService.lockUser(userId);
 			// 만료 시각은 토큰을 만들기 전 시각으로 계산한다. 실제 만료보다 늦게 알려 주는 일이 없다
 			LocalDateTime now = LocalDateTime.now(clock);
 			if (extensionLinkCodeRepository.useIfAvailable(linkCode.getId(), now) == 0) {
-				throw new BusinessException(AuthErrorCode.EXTENSION_LINK_CODE_INVALID);
+				throw failure(Failure.EXTENSION_TOKEN_CODE_INVALID, ClientType.EXTENSION,
+					AuthErrorCode.EXTENSION_LINK_CODE_INVALID);
 			}
 			String refreshToken = refreshTokenIssuer.issueForExtensionLink(userId);
 			return new AuthExtensionTokenResult(
@@ -337,10 +352,32 @@ public class AuthCommandService {
 	}
 
 	private Optional<RefreshToken> findToken(String rawToken) {
-		if (rawToken == null || rawToken.isBlank()) {
+		if (isBlank(rawToken)) {
 			return Optional.empty();
 		}
 		return refreshTokenRepository.findByTokenHash(RefreshTokenIssuer.hash(rawToken));
+	}
+
+	private static boolean isBlank(String rawToken) {
+		return rawToken == null || rawToken.isBlank();
+	}
+
+	/** 실패를 세고, 던질 예외를 돌려준다. */
+	private BusinessException failure(Failure failure, ClientType clientType, AuthErrorCode errorCode) {
+		failureMetrics.record(failure, clientType);
+		return new BusinessException(errorCode);
+	}
+
+	/** 트랜잭션으로 실행한다. 회원이 탈퇴했거나 없어서(USER404_1) 실패하면 userNotFound로 세고 예외는 그대로 던진다. */
+	private <T> T executeInTransaction(Failure userNotFound, ClientType clientType, TransactionCallback<T> action) {
+		try {
+			return transactionTemplate.execute(action);
+		} catch (BusinessException e) {
+			if (e.getResultCode() == UserErrorCode.USER_NOT_FOUND) {
+				failureMetrics.record(userNotFound, clientType);
+			}
+			throw e;
+		}
 	}
 
 	// 구글 호출 실패 원인에는 응답 내용이 들어 있을 수 있어 원인으로 붙이지 않는다.
@@ -348,10 +385,11 @@ public class AuthCommandService {
 	private GoogleAccount exchangeCode(AuthLoginCommand command) {
 		try {
 			return googleAuthCodeClient.exchange(command.code(), command.codeVerifier(), command.redirectUri())
-				.orElseThrow(() -> new BusinessException(AuthErrorCode.GOOGLE_LOGIN_REJECTED));
+				.orElseThrow(() -> failure(Failure.LOGIN_GOOGLE_REJECTED, ClientType.WEB,
+					AuthErrorCode.GOOGLE_LOGIN_REJECTED));
 		} catch (GoogleLoginException e) {
 			log.warn("구글 로그인 실패: {}", e.getMessage());
-			throw new BusinessException(AuthErrorCode.GOOGLE_UNAVAILABLE);
+			throw failure(Failure.LOGIN_GOOGLE_UNAVAILABLE, ClientType.WEB, AuthErrorCode.GOOGLE_UNAVAILABLE);
 		}
 	}
 
@@ -371,6 +409,19 @@ public class AuthCommandService {
 			return "";
 		}
 		return constraintName.substring(constraintName.lastIndexOf('.') + 1);
+	}
+
+	/** 재발급 트랜잭션의 결과. 둘 중 하나만 채워진다. 실패해도 계보 폐기를 커밋해야 해서 예외 대신 값으로 돌려준다. */
+	private record ReissueOutcome(AuthReissueResult result, Failure failure) {
+
+		static ReissueOutcome reissued(AuthReissueResult result) {
+			return new ReissueOutcome(result, null);
+		}
+
+		static ReissueOutcome failed(Failure failure) {
+			return new ReissueOutcome(null, failure);
+		}
+
 	}
 
 }
