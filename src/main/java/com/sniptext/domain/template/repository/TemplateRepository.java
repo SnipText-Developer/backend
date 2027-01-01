@@ -31,7 +31,8 @@ public interface TemplateRepository extends JpaRepository<Template, Long> {
 
 	/**
 	 * 본인의 휴지통 템플릿을 비관적 쓰기 잠금으로 찾는다 (SELECT ... FOR UPDATE). 복구가 쓴다.
-	 * 회원을 잠그지 않는 정리 배치가 먼저 지우고 있으면 기다렸다가 빈 값을 받는다.
+	 * 영구 삭제·비우기·정리 배치는 모두 회원 행을 먼저 잠그므로 복구와 줄을 서고, 뒤에 온 복구는 여기서 빈 값을 받는다.
+	 * 행 잠금은 회원을 잠그지 않고 지우는 경로가 생겨도 저장 전에 행이 사라지지 않게 남겨 둔 것이다.
 	 * 잠금 순서는 회원 행 → 템플릿 행이다. 템플릿을 먼저 잠그고 회원을 잠그는 쪽이 생기면 교착이 날 수 있다
 	 */
 	@Lock(LockModeType.PESSIMISTIC_WRITE)
@@ -106,5 +107,21 @@ public interface TemplateRepository extends JpaRepository<Template, Long> {
 	@Modifying(flushAutomatically = true, clearAutomatically = true)
 	@Query("delete from Template t where t.userId = :userId and t.deletedAt is not null")
 	int deleteTrashedByUserId(@Param("userId") Long userId);
+
+	/**
+	 * 삭제 시각이 cutoff와 같거나 앞선 휴지통 템플릿을 가진 회원 ID, 오름차순 (00:10 정리 배치).
+	 * 회원 ID만 읽어 본문을 복호화하지 않는다. idx_templates_deleted_at (deleted_at)을 탄다
+	 */
+	@Query("select distinct t.userId from Template t where t.deletedAt <= :cutoff order by t.userId")
+	List<Long> findUserIdsHavingTrashedUntil(@Param("cutoff") LocalDateTime cutoff);
+
+	/**
+	 * 한 회원의 휴지통에서 삭제 시각이 cutoff와 같거나 앞선 템플릿을 지우고 지운 개수를 돌려준다 (00:10 정리 배치).
+	 * 읽지 않고 지우는 이유와 캐시 처리는 deleteTrashedByIdAndUserId와 같다.
+	 * 비우기와 같이 idx_templates_user_deleted (user_id, deleted_at)를 타서 잠그는 순서가 비우기와 같다
+	 */
+	@Modifying(flushAutomatically = true, clearAutomatically = true)
+	@Query("delete from Template t where t.userId = :userId and t.deletedAt <= :cutoff")
+	int deleteTrashedByUserIdUntil(@Param("userId") Long userId, @Param("cutoff") LocalDateTime cutoff);
 
 }

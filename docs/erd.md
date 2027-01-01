@@ -300,6 +300,7 @@ erDiagram
 
 - 모든 배치는 셰드락으로 잠가 서버 여러 대(배포 중 겹치는 컨테이너 포함)에서도 한 번만 돈다. 잠금 행은 `shedlock` 테이블에 배치 이름마다 1행이고, 잠금 시각은 DB 시각(UTC)으로 넣고 비교한다 (`V202611240039__create_shedlock.sql`, 아래 DDL)
 - 테스트에서는 스케줄 실행만 끄고(`SNIPTEXT_SCHEDULING_ENABLED=false`) 잠금은 그대로 쓴다
+- 00:10 배치는 `idx_templates_deleted_at`으로 대상 회원을 찾은 뒤, 회원마다 따로 트랜잭션을 열어 회원 행을 잠그고 `idx_templates_user_deleted`로 지운다. 삭제 시각으로 여러 회원의 행을 한 번에 지우면 복구와 교착이 나기 때문이다 (#81)
 
 ## 6. 확정 사항과 나중에 추가할 것
 
