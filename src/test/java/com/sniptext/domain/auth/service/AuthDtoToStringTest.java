@@ -8,8 +8,12 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import com.sniptext.domain.auth.controller.dto.AuthExtensionLinkCodeResponse;
+import com.sniptext.domain.auth.controller.dto.AuthExtensionLogoutRequest;
+import com.sniptext.domain.auth.controller.dto.AuthExtensionReissueRequest;
+import com.sniptext.domain.auth.controller.dto.AuthExtensionReissueResponse;
 import com.sniptext.domain.auth.controller.dto.AuthExtensionTokenRequest;
 import com.sniptext.domain.auth.controller.dto.AuthExtensionTokenResponse;
+import com.sniptext.domain.auth.entity.ClientType;
 import com.sniptext.domain.auth.entity.SocialProvider;
 import com.sniptext.domain.auth.service.dto.command.AuthExtensionLinkCodeIssueCommand;
 import com.sniptext.domain.auth.service.dto.command.AuthLoginCommand;
@@ -42,17 +46,23 @@ class AuthDtoToStringTest {
 	}
 
 	@Test
-	@DisplayName("재발급 입력·결과 객체의 toString에 토큰이 나오지 않는다")
+	@DisplayName("재발급 요청·입력·결과·응답 객체의 toString에 토큰이 나오지 않는다")
 	void reissue() {
-		assertThat(new AuthReissueCommand("secret-refresh").toString()).doesNotContain("secret-refresh");
-		assertThat(new AuthReissueResult("secret-access", "secret-refresh").toString())
+		LocalDateTime expiresAt = LocalDateTime.of(2026, 12, 31, 18, 0);
+		AuthReissueResult result = new AuthReissueResult("secret-access", expiresAt, "secret-refresh", expiresAt);
+
+		assertThat(new AuthReissueCommand("secret-refresh", ClientType.WEB).toString()).doesNotContain("secret-refresh");
+		assertThat(new AuthExtensionReissueRequest("secret-refresh").toString()).doesNotContain("secret-refresh");
+		assertThat(result.toString()).doesNotContain("secret-access", "secret-refresh");
+		assertThat(AuthExtensionReissueResponse.from(result).toString())
 			.doesNotContain("secret-access", "secret-refresh");
 	}
 
 	@Test
-	@DisplayName("로그아웃 입력 객체의 toString에 토큰이 나오지 않는다")
+	@DisplayName("로그아웃 요청·입력 객체의 toString에 토큰이 나오지 않는다")
 	void logout() {
 		assertThat(new AuthLogoutCommand("secret-refresh").toString()).doesNotContain("secret-refresh");
+		assertThat(new AuthExtensionLogoutRequest("secret-refresh").toString()).doesNotContain("secret-refresh");
 	}
 
 	@Test

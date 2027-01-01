@@ -19,7 +19,7 @@ public enum AuthErrorCode implements ResultCode {
 	GOOGLE_LOGIN_REJECTED(HttpStatus.UNAUTHORIZED, "AUTH401_3", "구글 로그인 정보를 확인할 수 없어요. 다시 시도해주세요."),
 	/** 가입용 토큰 만료(30분) 또는 위조 */
 	SIGNUP_TOKEN_INVALID(HttpStatus.UNAUTHORIZED, "AUTH401_4", "가입 시간이 지났어요. 다시 로그인해주세요."),
-	/** 재발급 토큰 없음·만료·폐기, 이미 쓴 토큰 재사용 감지(계보 전체 폐기), 확장 연결 코드 발급 때 웹의 유효한 재발급 토큰이 아님 */
+	/** 재발급 토큰 없음·만료·폐기, 이미 쓴 토큰 재사용 감지(계보 전체 폐기), 웹·확장을 바꿔 보낸 토큰, 확장 연결 코드 발급 때 웹의 유효한 재발급 토큰이 아님 */
 	REFRESH_TOKEN_INVALID(HttpStatus.UNAUTHORIZED, "AUTH401_5", "다시 로그인해주세요."),
 	/** 확장 연결 코드가 없음·만료(1분)·이미 사용됨 */
 	EXTENSION_LINK_CODE_INVALID(HttpStatus.UNAUTHORIZED, "AUTH401_6", "연결 시간이 지났어요. 다시 로그인해주세요."),

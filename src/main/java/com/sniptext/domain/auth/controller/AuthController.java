@@ -12,6 +12,9 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.sniptext.domain.auth.controller.dto.AuthExtensionLinkCodeResponse;
+import com.sniptext.domain.auth.controller.dto.AuthExtensionLogoutRequest;
+import com.sniptext.domain.auth.controller.dto.AuthExtensionReissueRequest;
+import com.sniptext.domain.auth.controller.dto.AuthExtensionReissueResponse;
 import com.sniptext.domain.auth.controller.dto.AuthExtensionTokenRequest;
 import com.sniptext.domain.auth.controller.dto.AuthExtensionTokenResponse;
 import com.sniptext.domain.auth.controller.dto.AuthLoginRequest;
@@ -19,6 +22,7 @@ import com.sniptext.domain.auth.controller.dto.AuthLoginResponse;
 import com.sniptext.domain.auth.controller.dto.AuthReissueResponse;
 import com.sniptext.domain.auth.controller.dto.AuthSignUpRequest;
 import com.sniptext.domain.auth.controller.dto.AuthSignUpResponse;
+import com.sniptext.domain.auth.entity.ClientType;
 import com.sniptext.domain.auth.service.AuthCommandService;
 import com.sniptext.domain.auth.service.RefreshTokenIssuer;
 import com.sniptext.domain.auth.service.dto.command.AuthExtensionLinkCodeIssueCommand;
@@ -39,7 +43,7 @@ import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 
 /**
- * 로그인·가입·재발급·로그아웃·확장 토큰 발급 (로그인 불필요, 캐시 금지). 웹의 재발급 토큰은 HttpOnly·Secure 쿠키로만 내보낸다.
+ * 로그인·가입·재발급·로그아웃과 확장의 토큰 발급·재발급·로그아웃 (로그인 불필요, 캐시 금지). 웹의 재발급 토큰은 HttpOnly·Secure 쿠키로만 내보낸다.
  * 쿠키 경로를 인증 API로 좁혀 다른 API 요청에는 재발급 토큰이 실려 가지 않게 한다.
  * 확장 연결 코드 발급만 로그인이 필요하다 (SecurityConfig에 이 경로만 따로 막아 둔다).
  */
@@ -86,7 +90,7 @@ public class AuthController implements AuthControllerDocs {
 
 		AuthReissueResult result;
 		try {
-			result = authCommandService.reissue(new AuthReissueCommand(refreshToken));
+			result = authCommandService.reissue(new AuthReissueCommand(refreshToken, ClientType.WEB));
 		} catch (BusinessException e) {
 			servletResponse.addHeader(HttpHeaders.SET_COOKIE, refreshTokenCookie("", Duration.ZERO).toString());
 			throw e;
@@ -127,6 +131,25 @@ public class AuthController implements AuthControllerDocs {
 		AuthExtensionTokenResult result = authCommandService.issueExtensionToken(request.toCommand());
 
 		return ApiResponse.success(AuthSuccessCode.EXTENSION_LINKED, AuthExtensionTokenResponse.from(result));
+	}
+
+	/** 웹 재발급과 달리 쿠키를 읽지도 지우지도 않는다. 실패했을 때 저장된 토큰은 확장이 직접 지운다. */
+	@Override
+	@PostMapping("/extension/reissue")
+	public ResponseEntity<ApiResponse<AuthExtensionReissueResponse>> reissueExtension(
+		@Valid @RequestBody AuthExtensionReissueRequest request) {
+
+		AuthReissueResult result = authCommandService.reissue(request.toCommand());
+
+		return ApiResponse.success(AuthSuccessCode.EXTENSION_TOKEN_REISSUED, AuthExtensionReissueResponse.from(result));
+	}
+
+	@Override
+	@PostMapping("/extension/logout")
+	public ResponseEntity<ApiResponse<Void>> logoutExtension(@Valid @RequestBody AuthExtensionLogoutRequest request) {
+		authCommandService.logoutExtension(request.toCommand());
+
+		return ApiResponse.success(AuthSuccessCode.EXTENSION_LOGGED_OUT, null);
 	}
 
 	private <T> ResponseEntity<ApiResponse<T>> withRefreshToken(ResultCode resultCode, T response, String refreshToken) {
